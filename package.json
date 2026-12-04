@@ -4,7 +4,8 @@
   "private": true,
   "description": "Player offline de músicas e vídeos para Chrome, com biblioteca local e retomada de progresso.",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "demo": "node dev/server.js"
   },
   "license": "Apache-2.0"
 }

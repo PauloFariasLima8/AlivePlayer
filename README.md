@@ -75,6 +75,16 @@ npm test
 
 Os testes constroem arquivos MP3/ID3, M4A/MP4/M4V, FLAC, OGG/Opus/OGV e WAV em memória e validam o parser. Não é necessário instalar dependências.
 
+### Testar no navegador sem instalar a extensão
+
+```bash
+npm run demo
+```
+
+Abra `http://localhost:8000`. O servidor injeta `dev/web-shim.js`, que implementa `chrome.storage.local` sobre `localStorage`, permitindo testar importação, reprodução, miniaturas, fila e retomada. Nesse modo o service worker e o controle de aba única da extensão não são usados.
+
+No GitHub Codespaces, use a porta `8000` encaminhada pelo editor ou o endereço `https://<nome-do-codespace>-8000.app.github.dev`.
+
 ## Limitações conhecidas
 
 - A lista é renderizada inteira; bibliotecas com milhares de itens podem ficar pesadas.
