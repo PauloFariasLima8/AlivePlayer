@@ -231,6 +231,97 @@ function probeMedia(file, signal) {
   });
 }
 
+function captureVideoThumbnail(file, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(null);
+      return;
+    }
+
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let settled = false;
+    let drawing = false;
+    let timer = 0;
+    let fallbackTimer = 0;
+
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(fallbackTimer);
+      signal?.removeEventListener("abort", onAbort);
+      video.removeAttribute("src");
+      try {
+        video.load();
+      } catch {
+      }
+      URL.revokeObjectURL(url);
+    };
+
+    const finish = (blob) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(blob || null);
+    };
+
+    const draw = () => {
+      if (settled || drawing) return;
+      if (!video.videoWidth || !video.videoHeight) {
+        finish(null);
+        return;
+      }
+      drawing = true;
+
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, 512 / Math.max(video.videoWidth, video.videoHeight));
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+
+      try {
+        const context = canvas.getContext("2d");
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => finish(blob), "image/jpeg", 0.82);
+      } catch {
+        finish(null);
+      }
+    };
+
+    const onAbort = () => finish(null);
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    timer = window.setTimeout(() => finish(null), 6000);
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.addEventListener(
+      "loadeddata",
+      () => {
+        if (settled) return;
+        const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        const target = duration
+          ? Math.min(Math.max(duration * 0.15, 0.1), 1.5)
+          : 0.1;
+
+        if (Math.abs(video.currentTime - target) < 0.01) {
+          draw();
+          return;
+        }
+
+        video.addEventListener("seeked", draw, { once: true });
+        try {
+          video.currentTime = Math.min(target, Math.max(duration - 0.05, 0));
+        } catch {
+          draw();
+        }
+        fallbackTimer = window.setTimeout(draw, 1500);
+      },
+      { once: true }
+    );
+    video.addEventListener("error", () => finish(null), { once: true });
+    video.src = url;
+  });
+}
+
 function parseTrackName(fileName) {
   const base = String(fileName || "")
     .replace(/\.[^./\\]+$/, "")
@@ -1424,6 +1515,16 @@ async function importFiles(fileList) {
       const parsed = parseTrackName(file.name);
       const metadata = inspection.metadata || {};
       const kind = media.hasVideo ? "video" : "audio";
+      let artwork = metadata.artwork || null;
+
+      if (!artwork && kind === "video") {
+        artwork = await captureVideoThumbnail(file, signal);
+        if (signal.aborted) {
+          cancelled = true;
+          break;
+        }
+      }
+
       const track = {
         id: crypto.randomUUID(),
         title: metadata.title || parsed.title,
@@ -1440,7 +1541,7 @@ async function importFiles(fileList) {
         addedAt: base + (files.length - index)
       };
 
-      if (metadata.artwork) track.artwork = metadata.artwork;
+      if (artwork) track.artwork = artwork;
 
       try {
         await putTrack(track);
