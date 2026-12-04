@@ -1,8 +1,8 @@
 {
-  "name": "musicplay-extension",
-  "version": "1.3.0",
+  "name": "aliveplayer-extension",
+  "version": "1.5.0",
   "private": true,
-  "description": "Player offline de músicas e vídeos para Chrome, com biblioteca local e retomada de progresso.",
+  "description": "Player de músicas, vídeos e streams HLS para Chrome, com biblioteca local e retomada de progresso.",
   "scripts": {
     "test": "node --test",
     "demo": "node dev/server.js"

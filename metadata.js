@@ -2,9 +2,9 @@
  * Leitor de metadados de mídia sem dependências externas.
  *
  * Suporte:
- *  - MP3: ID3v2.2, ID3v2.3 e ID3v2.4 (título, artista, álbum e capa)
- *  - M4A/MP4/M4V: átomos ©nam, ©ART, aART, ©alb e covr
- *  - FLAC: Vorbis comments e blocos de imagem
+ *  - MP3: ID3v2.2, ID3v2.3 e ID3v2.4 (título, artista, álbum, capa e letra)
+ *  - M4A/MP4/M4V: átomos ©nam, ©ART, aART, ©alb, covr e ©lyr
+ *  - FLAC: Vorbis comments (incluindo LYRICS) e blocos de imagem
  *  - OGG/Opus/OGV: Vorbis comments e METADATA_BLOCK_PICTURE
  *  - WAV: chunks LIST/INFO e chunk ID3
  *
@@ -17,6 +17,7 @@
   const MAX_ARTWORK_BYTES = 10 * 1024 * 1024;
   const MAX_PICTURE_BASE64 = 16 * 1024 * 1024;
   const MAX_OGG_PACKET = 24 * 1024 * 1024;
+  const MAX_LYRICS_CHARS = 200000;
 
   const latin1 = new TextDecoder("iso-8859-1");
   const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -140,6 +141,28 @@
     }
   }
 
+  function cleanLyrics(value) {
+    return String(value || "")
+      .replace(/\u0000+$/g, "")
+      .replace(/\r\n?/g, "\n")
+      .trim()
+      .slice(0, MAX_LYRICS_CHARS);
+  }
+
+  function parseLyricsFrame(bytes, start, end) {
+    if (end - start < 5) return "";
+    const encoding = bytes[start];
+    const wide = encoding === 1 || encoding === 2;
+    let position = start + 4; // codificação + idioma
+
+    const descriptionEnd = findNull(bytes, position, end, wide);
+    if (descriptionEnd < 0) return "";
+    position = descriptionEnd + (wide ? 2 : 1);
+    if (position >= end) return "";
+
+    return cleanLyrics(decodeText(bytes.subarray(position, end), encoding));
+  }
+
   function createResult(fields) {
     const result = {};
     for (const key of ["title", "artist", "album"]) {
@@ -147,6 +170,8 @@
       if (value) result[key] = value;
     }
     if (fields.artwork) result.artwork = fields.artwork;
+    const lyrics = cleanLyrics(fields.lyrics);
+    if (lyrics) result.lyrics = lyrics;
     return Object.keys(result).length ? result : null;
   }
 
@@ -261,7 +286,9 @@
         if (id === "TT2") fields.title = frameText(bytes, frameStart, frameEnd);
         else if (id === "TP1") fields.artist = frameText(bytes, frameStart, frameEnd);
         else if (id === "TAL") fields.album = frameText(bytes, frameStart, frameEnd);
-        else if (id === "PIC" && !fields.artwork) {
+        else if (id === "ULT" && !fields.lyrics) {
+          fields.lyrics = parseLyricsFrame(bytes, frameStart, frameEnd);
+        } else if (id === "PIC" && !fields.artwork) {
           fields.artwork = parsePicV22(bytes, frameStart, frameEnd);
         }
 
@@ -282,7 +309,9 @@
         if (id === "TIT2") fields.title = frameText(bytes, frameStart, frameEnd);
         else if (id === "TPE1") fields.artist = frameText(bytes, frameStart, frameEnd);
         else if (id === "TALB") fields.album = frameText(bytes, frameStart, frameEnd);
-        else if (id === "APIC" && !fields.artwork) {
+        else if (id === "USLT" && !fields.lyrics) {
+          fields.lyrics = parseLyricsFrame(bytes, frameStart, frameEnd);
+        } else if (id === "APIC" && !fields.artwork) {
           fields.artwork = parseApic(bytes, frameStart, frameEnd);
         }
 
@@ -343,7 +372,14 @@
     const fields = {};
 
     for (const item of boxes(bytes, ilst.dataStart, ilst.end)) {
-      if (item.type === "\u00a9nam" || item.type === "\u00a9ART" || item.type === "aART" || item.type === "\u00a9alb" || item.type === "covr") {
+      if (
+        item.type === "\u00a9nam" ||
+        item.type === "\u00a9ART" ||
+        item.type === "aART" ||
+        item.type === "\u00a9alb" ||
+        item.type === "\u00a9lyr" ||
+        item.type === "covr"
+      ) {
         const data = findBox(bytes, item.dataStart, item.end, "data");
         if (!data) continue;
 
@@ -357,7 +393,9 @@
         else if (item.type === "\u00a9ART") fields.artist = decodeMp4Text(value, dataType);
         else if (item.type === "aART" && !fields.artist) fields.artist = decodeMp4Text(value, dataType);
         else if (item.type === "\u00a9alb") fields.album = decodeMp4Text(value, dataType);
-        else if (item.type === "covr" && !fields.artwork) {
+        else if (item.type === "\u00a9lyr" && !fields.lyrics) {
+          fields.lyrics = decodeMp4Lyrics(value, dataType);
+        } else if (item.type === "covr" && !fields.artwork) {
           const mime = dataType === 14 ? "image/png" : dataType === 13 ? "image/jpeg" : "";
           fields.artwork = pictureBlob(value, mime);
         }
@@ -370,6 +408,11 @@
   function decodeMp4Text(bytes, dataType) {
     if (dataType === 2) return cleanText(decodeText(bytes, 2));
     return cleanText(decodeBest(bytes));
+  }
+
+  function decodeMp4Lyrics(bytes, dataType) {
+    if (dataType === 2) return cleanLyrics(decodeText(bytes, 2));
+    return cleanLyrics(decodeBest(bytes));
   }
 
   function applyVorbisComment(bytes, start, end, fields) {
@@ -407,7 +450,9 @@
       else if (key === "ARTIST") {
         fields.artist = fields.artist ? `${fields.artist}, ${value}` : value;
       } else if (key === "ALBUM") fields.album = value;
-      else if (key === "METADATA_BLOCK_PICTURE" && !fields.artwork && value.length <= MAX_PICTURE_BASE64) {
+      else if ((key === "LYRICS" || key === "UNSYNCEDLYRICS") && !fields.lyrics) {
+        fields.lyrics = cleanLyrics(value);
+      } else if (key === "METADATA_BLOCK_PICTURE" && !fields.artwork && value.length <= MAX_PICTURE_BASE64) {
         fields.artwork = parseBase64Picture(value);
       }
     }
@@ -603,6 +648,7 @@
           if (!fields.title && id3.title) fields.title = id3.title;
           if (!fields.artist && id3.artist) fields.artist = id3.artist;
           if (!fields.album && id3.album) fields.album = id3.album;
+          if (!fields.lyrics && id3.lyrics) fields.lyrics = id3.lyrics;
           if (!fields.artwork && id3.artwork) fields.artwork = id3.artwork;
         }
       }

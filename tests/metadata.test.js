@@ -90,6 +90,40 @@ function id3TextFrameV24(id, text) {
   return id3FrameV24(id, Buffer.concat([Buffer.from([3]), Buffer.from(text, "utf8")]));
 }
 
+function id3LyricsFrame(id, text, encoding = 3) {
+  const encoded =
+    encoding === 3
+      ? Buffer.from(text, "utf8")
+      : Buffer.from(text, "latin1");
+  const body = Buffer.concat([
+    Buffer.from([encoding]),
+    Buffer.from("eng", "latin1"),
+    Buffer.from([0]),
+    encoded
+  ]);
+  return Buffer.concat([Buffer.from(id, "latin1"), be32(body.length), Buffer.from([0, 0]), body]);
+}
+
+function id3LyricsFrameV22(text) {
+  const body = Buffer.concat([
+    Buffer.from([3]),
+    Buffer.from("eng", "latin1"),
+    Buffer.from([0]),
+    Buffer.from(text, "utf8")
+  ]);
+  return id3FrameV22("ULT", body);
+}
+
+function id3LyricsFrameV24(text) {
+  const body = Buffer.concat([
+    Buffer.from([3]),
+    Buffer.from("eng", "latin1"),
+    Buffer.from([0]),
+    Buffer.from(text, "utf8")
+  ]);
+  return id3FrameV24("USLT", body);
+}
+
 function id3Tag(frames, version = 3) {
   const body = Buffer.concat(frames);
   const header = Buffer.concat([
@@ -113,13 +147,14 @@ function dataBox(dataType, value) {
   return box("data", Buffer.concat([header, value]));
 }
 
-function mp4File(title, artist, album, cover) {
+function mp4File(title, artist, album, cover, lyrics = "") {
   const items = [
     box("\u00a9nam", dataBox(1, Buffer.from(title, "utf8"))),
     box("\u00a9ART", dataBox(1, Buffer.from(artist, "utf8"))),
     box("\u00a9alb", dataBox(1, Buffer.from(album, "utf8")))
   ];
   if (cover) items.push(box("covr", dataBox(cover[0] === 0x89 ? 14 : 13, cover)));
+  if (lyrics) items.push(box("\u00a9lyr", dataBox(1, Buffer.from(lyrics, "utf8"))));
 
   const ilst = box("ilst", Buffer.concat(items));
   const meta = box("meta", Buffer.concat([Buffer.alloc(4), box("hdlr", Buffer.alloc(24)), ilst]));
@@ -129,13 +164,14 @@ function mp4File(title, artist, album, cover) {
   return Buffer.concat([ftyp, moov]);
 }
 
-function flacFile(title, artist, album, cover) {
+function flacFile(title, artist, album, cover, lyrics = "") {
   const comments = [
     `TITLE=${title}`,
     `ARTIST=${artist}`,
     `ALBUM=${album}`
   ];
-  const vendor = Buffer.from("MusicPlay", "utf8");
+  if (lyrics) comments.push(`LYRICS=${lyrics}`);
+  const vendor = Buffer.from("AlivePlayer", "utf8");
   const commentBody = Buffer.concat([
     le32(vendor.length),
     vendor,
@@ -201,9 +237,10 @@ function oggPage(packets, sequence = 0) {
   ]);
 }
 
-function opusFile(title, artist, album) {
-  const vendor = Buffer.from("MusicPlay", "utf8");
+function opusFile(title, artist, album, lyrics = "") {
+  const vendor = Buffer.from("AlivePlayer", "utf8");
   const comments = [`TITLE=${title}`, `ARTIST=${artist}`, `ALBUM=${album}`];
+  if (lyrics) comments.push(`UNSYNCEDLYRICS=${lyrics}`);
   const tagsBody = Buffer.concat([
     Buffer.from("OpusTags", "latin1"),
     le32(vendor.length),
@@ -423,4 +460,76 @@ test("não lança com entradas truncadas ou inválidas", () => {
 
 test("retorna null para arquivo sem metadados", () => {
   assert.equal(parse("desconhecido.bin", Buffer.from([1, 2, 3, 4])), null);
+});
+
+test("lê letra USLT embutida em ID3v2.3", () => {
+  const lyrics = "[00:01.00] Primeira linha\n[00:05.50] Segunda linha";
+  const metadata = parse(
+    "faixa.mp3",
+    id3Tag([
+      id3TextFrame("TIT2", "Com letra"),
+      id3LyricsFrame("USLT", lyrics)
+    ])
+  );
+
+  assert.equal(metadata.title, "Com letra");
+  assert.equal(metadata.lyrics, lyrics);
+});
+
+test("lê letra ULT embutida em ID3v2.2", () => {
+  const metadata = parse(
+    "faixa.mp3",
+    id3Tag([id3LyricsFrameV22("Letra v2.2")], 2)
+  );
+
+  assert.equal(metadata.lyrics, "Letra v2.2");
+});
+
+test("lê letra USLT embutida em ID3v2.4", () => {
+  const metadata = parse(
+    "faixa.mp3",
+    id3Tag([id3LyricsFrameV24("Letra v2.4")], 4)
+  );
+
+  assert.equal(metadata.lyrics, "Letra v2.4");
+});
+
+test("lê letra ©lyr embutida em MP4", () => {
+  const metadata = parse(
+    "faixa.m4a",
+    mp4File("Título MP4", "Artista MP4", "Álbum MP4", null, "Letra do MP4")
+  );
+
+  assert.equal(metadata.lyrics, "Letra do MP4");
+});
+
+test("lê letra LYRICS em FLAC", () => {
+  const metadata = parse(
+    "faixa.flac",
+    flacFile("Título FLAC", "Artista FLAC", "Álbum FLAC", png, "Letra do FLAC")
+  );
+
+  assert.equal(metadata.lyrics, "Letra do FLAC");
+});
+
+test("lê letra UNSYNCEDLYRICS em OGG/Opus", () => {
+  const metadata = parse(
+    "faixa.opus",
+    opusFile("Título Opus", "Artista Opus", "Álbum Opus", "Letra do Opus")
+  );
+
+  assert.equal(metadata.lyrics, "Letra do Opus");
+});
+
+test("ignora letra vazia nos metadados", () => {
+  const metadata = parse(
+    "faixa.mp3",
+    id3Tag([
+      id3TextFrame("TIT2", "Sem letra"),
+      id3LyricsFrame("USLT", "   \n\n")
+    ])
+  );
+
+  assert.equal(metadata.title, "Sem letra");
+  assert.equal(metadata.lyrics, undefined);
 });

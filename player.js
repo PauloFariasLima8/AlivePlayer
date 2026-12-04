@@ -1,14 +1,38 @@
-const DB_NAME = "musicplay";
+const DB_NAME = "aliveplayer";
+const LEGACY_DB_NAME = "musicplay";
 const DB_VERSION = 1;
 const STORE = "tracks";
-const STATE_KEY = "mp:state";
-const PROGRESS_PREFIX = "mp:progress:";
+const STORAGE_PREFIX = "ap:";
+const LEGACY_STORAGE_PREFIX = "mp:";
+const STATE_KEY = `${STORAGE_PREFIX}state`;
+const SETTINGS_KEY = `${STORAGE_PREFIX}settings`;
+const PROGRESS_PREFIX = `${STORAGE_PREFIX}progress:`;
+const LEGACY_MIGRATION_KEY = `${STORAGE_PREFIX}legacy-migrated`;
+const HLS_SCRIPT = "vendor/hls.min.js";
+const STREAM_FINGERPRINT_PREFIX = "url:";
 const AUDIO_EXTENSIONS = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba|webm)$/i;
 const VIDEO_EXTENSIONS = /\.(mp4|m4v|webm|ogv)$/i;
 const SORT_VALUES = new Set(["recent", "name-asc", "name-desc", "duration"]);
 const REPEAT_VALUES = new Set(["off", "all", "one"]);
+const RATE_VALUES = new Set([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
+const STREAM_QUALITY_VALUES = new Set(["auto", "1080", "720", "480", "360"]);
+const LYRICS_STYLES = new Set(["clean", "karaoke", "stage"]);
+const UNSUPPORTED_STREAM_HOSTS = /(^|\.)(youtube\.com|youtu\.be|netflix\.com|disneyplus\.com|spotify\.com|deezer\.com|twitch\.tv|vimeo\.com)$/i;
+const DEFAULT_SETTINGS = Object.freeze({
+  resumePlayback: true,
+  defaultRate: 1,
+  streamQuality: "auto",
+  confirmRemoval: true,
+  reduceMotion: false,
+  lyricsStyle: "karaoke"
+});
 const PROGRESS_SAVE_INTERVAL = 15000;
 const MAX_INSPECT_BYTES = 180 * 1024 * 1024;
+const MAX_LYRICS_CHARS = 200000;
+const MAX_SIDECAR_COVER_BYTES = 12 * 1024 * 1024;
+const LYRICS_EXTENSIONS = /\.(lrc|txt)$/i;
+const IMAGE_EXTENSIONS = /\.(jpe?g|png|webp|gif|avif|bmp)$/i;
+const COVER_NAMES = ["cover", "folder", "front", "album", "artwork"];
 const collator = new Intl.Collator("pt-BR", { sensitivity: "base", numeric: true });
 
 const $ = (id) => document.getElementById(id);
@@ -16,8 +40,11 @@ const $ = (id) => document.getElementById(id);
 const els = {
   addFiles: $("addFiles"),
   addFolder: $("addFolder"),
+  addStream: $("addStream"),
+  settingsBtn: $("settingsBtn"),
   emptyAddFiles: $("emptyAddFiles"),
   emptyAddFolder: $("emptyAddFolder"),
+  emptyAddStream: $("emptyAddStream"),
   fileInput: $("fileInput"),
   folderInput: $("folderInput"),
   importStatus: $("importStatus"),
@@ -29,6 +56,7 @@ const els = {
   sortSelect: $("sortSelect"),
   libraryCount: $("libraryCount"),
   videoStage: $("videoStage"),
+  videoLiveBadge: $("videoLiveBadge"),
   videoPipBtn: $("videoPipBtn"),
   videoFullscreenBtn: $("videoFullscreenBtn"),
   emptyState: $("emptyState"),
@@ -57,7 +85,54 @@ const els = {
   removeDialog: $("removeDialog"),
   removeDialogText: $("removeDialogText"),
   removeCancel: $("removeCancel"),
-  removeConfirm: $("removeConfirm")
+  removeConfirm: $("removeConfirm"),
+  streamDialog: $("streamDialog"),
+  streamForm: $("streamForm"),
+  streamUrl: $("streamUrl"),
+  streamTitleInput: $("streamTitleInput"),
+  streamError: $("streamError"),
+  streamCancel: $("streamCancel"),
+  streamSubmit: $("streamSubmit"),
+  settingsDialog: $("settingsDialog"),
+  settingsClose: $("settingsClose"),
+  settingResume: $("settingResume"),
+  settingRate: $("settingRate"),
+  settingQuality: $("settingQuality"),
+  settingConfirmRemove: $("settingConfirmRemove"),
+  settingReduceMotion: $("settingReduceMotion"),
+  clearHistoryBtn: $("clearHistoryBtn"),
+  clearLibraryBtn: $("clearLibraryBtn"),
+  settingsProgressInfo: $("settingsProgressInfo"),
+  settingsLibraryInfo: $("settingsLibraryInfo"),
+  settingsVersion: $("settingsVersion"),
+  confirmDialog: $("confirmDialog"),
+  confirmTitle: $("confirmTitle"),
+  confirmText: $("confirmText"),
+  confirmCancel: $("confirmCancel"),
+  confirmOk: $("confirmOk"),
+  lyricsBtn: $("lyricsBtn"),
+  lyricsDialog: $("lyricsDialog"),
+  lyricsCloseBtn: $("lyricsCloseBtn"),
+  lyricsEditBtn: $("lyricsEditBtn"),
+  lyricsStyles: $("lyricsStyles"),
+  lyricsCover: $("lyricsCover"),
+  lyricsTitle: $("lyricsTitle"),
+  lyricsArtist: $("lyricsArtist"),
+  lyricsStatus: $("lyricsStatus"),
+  lyricsScroll: $("lyricsScroll"),
+  lyricsEmpty: $("lyricsEmpty"),
+  lyricsEmptyTitle: $("lyricsEmptyTitle"),
+  lyricsEmptyText: $("lyricsEmptyText"),
+  lyricsAddBtn: $("lyricsAddBtn"),
+  lyricsEditorDialog: $("lyricsEditorDialog"),
+  lyricsEditorTitle: $("lyricsEditorTitle"),
+  lyricsTextarea: $("lyricsTextarea"),
+  lyricsEditorFile: $("lyricsEditorFile"),
+  lyricsImportBtn: $("lyricsImportBtn"),
+  lyricsClearBtn: $("lyricsClearBtn"),
+  lyricsEditorCancel: $("lyricsEditorCancel"),
+  lyricsEditorSave: $("lyricsEditorSave"),
+  lyricsFileInput: $("lyricsFileInput")
 };
 
 const audio = els.audio;
@@ -71,7 +146,8 @@ const state = {
   volume: 0.8,
   muted: false,
   sort: "recent",
-  importing: false
+  importing: false,
+  settings: { ...DEFAULT_SETTINGS }
 };
 
 let savedState = {};
@@ -92,15 +168,21 @@ let dbPromise = null;
 let importController = null;
 let shuffleBag = [];
 let shuffleHistory = [];
+let hlsInstance = null;
+let hlsLibraryPromise = null;
+let hlsReady = false;
+let pendingAutoplay = false;
+let streamProbeController = null;
+let pendingConfirmAction = null;
+let lyricsView = { trackId: null, synced: false, lines: [], activeIndex: -1 };
+let lyricsScrollFrame = 0;
 
 const artworkCache = new Map();
 const coverUrlCache = new Map();
 
-function openDatabase() {
-  if (dbPromise) return dbPromise;
-
-  dbPromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
+function openNamedDatabase(name) {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, DB_VERSION);
 
     request.onupgradeneeded = () => {
       const database = request.result;
@@ -119,16 +201,154 @@ function openDatabase() {
       resolve(database);
     };
     request.onerror = () => {
-      dbPromise = null;
       reject(request.error || new Error("Falha ao abrir o banco local."));
     };
     request.onblocked = () => {
-      dbPromise = null;
       reject(new Error("O banco local está bloqueado por outra aba."));
     };
   });
+}
+
+async function hasLegacyDatabase() {
+  if (typeof indexedDB.databases !== "function") return false;
+  try {
+    const databases = await indexedDB.databases();
+    return databases.some((entry) => entry.name === LEGACY_DB_NAME);
+  } catch {
+    return false;
+  }
+}
+
+async function markLegacyMigration() {
+  try {
+    await chrome.storage.local.set({ [LEGACY_MIGRATION_KEY]: true });
+  } catch {
+  }
+}
+
+async function migrateLegacyTracks(database) {
+  try {
+    const stored = await chrome.storage.local.get(LEGACY_MIGRATION_KEY);
+    if (stored[LEGACY_MIGRATION_KEY]) return;
+  } catch {
+  }
+
+  if (!(await hasLegacyDatabase())) {
+    await markLegacyMigration();
+    return;
+  }
+
+  let legacy;
+  try {
+    legacy = await new Promise((resolve, reject) => {
+      const request = indexedDB.open(LEGACY_DB_NAME);
+      request.onupgradeneeded = () => {
+        try {
+          request.transaction.abort();
+        } catch {
+        }
+        reject(new Error("Banco legado não encontrado."));
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Falha ao abrir o banco legado."));
+      request.onblocked = () => reject(new Error("O banco legado está bloqueado."));
+    });
+
+    if (!legacy.objectStoreNames.contains(STORE)) {
+      legacy.close();
+      await markLegacyMigration();
+      return;
+    }
+
+    const legacyTracks = await new Promise((resolve, reject) => {
+      const transaction = legacy.transaction(STORE, "readonly");
+      const request = transaction.objectStore(STORE).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+      transaction.onabort = () => reject(transaction.error || new Error("Leitura legada cancelada."));
+    });
+
+    const existingIds = await new Promise((resolve, reject) => {
+      const transaction = database.transaction(STORE, "readonly");
+      const request = transaction.objectStore(STORE).getAllKeys();
+      request.onsuccess = () => resolve(new Set(request.result || []));
+      request.onerror = () => reject(request.error);
+      transaction.onabort = () => reject(transaction.error || new Error("Leitura atual cancelada."));
+    });
+
+    const missing = legacyTracks.filter((track) => track?.id && !existingIds.has(track.id));
+    if (missing.length) {
+      await new Promise((resolve, reject) => {
+        const transaction = database.transaction(STORE, "readwrite");
+        const store = transaction.objectStore(STORE);
+        for (const track of missing) store.put(track);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error || new Error("Migração cancelada."));
+      });
+    }
+
+    legacy.close();
+    await markLegacyMigration();
+
+    try {
+      const request = indexedDB.deleteDatabase(LEGACY_DB_NAME);
+      request.onsuccess = request.onerror = request.onblocked = () => {
+      };
+    } catch {
+    }
+  } catch (error) {
+    try {
+      legacy?.close();
+    } catch {
+    }
+    throw error;
+  }
+}
+
+function openDatabase() {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = openNamedDatabase(DB_NAME)
+    .then(async (database) => {
+      try {
+        await migrateLegacyTracks(database);
+      } catch {
+      }
+      return database;
+    })
+    .catch((error) => {
+      dbPromise = null;
+      throw error;
+    });
 
   return dbPromise;
+}
+
+async function migrateLegacyStorage() {
+  let all;
+  try {
+    all = await chrome.storage.local.get(null);
+  } catch {
+    return;
+  }
+
+  const updates = {};
+  const removals = [];
+  for (const [key, value] of Object.entries(all)) {
+    if (!key.startsWith(LEGACY_STORAGE_PREFIX)) continue;
+    const nextKey = `${STORAGE_PREFIX}${key.slice(LEGACY_STORAGE_PREFIX.length)}`;
+    if (!(nextKey in all)) updates[nextKey] = value;
+    removals.push(key);
+  }
+
+  if (!Object.keys(updates).length && !removals.length) return;
+
+  try {
+    if (Object.keys(updates).length) await chrome.storage.local.set(updates);
+    if (removals.length) await chrome.storage.local.remove(removals);
+  } catch {
+  }
 }
 
 async function getAllTracks() {
@@ -177,6 +397,104 @@ function isMediaFile(file) {
   if (type.startsWith("audio/") || type.startsWith("video/")) return true;
   const name = file.name || "";
   return AUDIO_EXTENSIONS.test(name) || VIDEO_EXTENSIONS.test(name);
+}
+
+function isLyricsSidecar(file) {
+  return Boolean(file && LYRICS_EXTENSIONS.test(file.name || ""));
+}
+
+function isImageSidecar(file) {
+  const type = (file?.type || "").toLowerCase();
+  return type.startsWith("image/") || Boolean(file && IMAGE_EXTENSIONS.test(file.name || ""));
+}
+
+function pathParts(file) {
+  const path = String(file?.webkitRelativePath || file?.name || "").replace(/\\/g, "/");
+  const slash = path.lastIndexOf("/");
+  const directory = slash >= 0 ? path.slice(0, slash) : "";
+  const name = slash >= 0 ? path.slice(slash + 1) : path;
+  const stem = name.replace(/\.[^./]+$/, "");
+  return { directory, name, stem };
+}
+
+function buildSidecarIndex(files) {
+  const lyrics = new Map();
+  const covers = new Map();
+
+  for (const file of files) {
+    if (!file) continue;
+    const { directory, stem } = pathParts(file);
+    const dir = directory.toLowerCase();
+    const base = stem.toLowerCase();
+
+    if (isLyricsSidecar(file)) {
+      const key = `${dir}\u0000${base}`;
+      if (!lyrics.has(key)) lyrics.set(key, file);
+      continue;
+    }
+
+    if (isImageSidecar(file)) {
+      if (!covers.has(dir)) covers.set(dir, new Map());
+      const map = covers.get(dir);
+      if (!map.has(base)) map.set(base, file);
+    }
+  }
+
+  return { lyrics, covers };
+}
+
+function findLyricsSidecar(file, index) {
+  const { directory, stem } = pathParts(file);
+  return index.lyrics.get(`${directory.toLowerCase()}\u0000${stem.toLowerCase()}`) || null;
+}
+
+function findCoverSidecar(file, index) {
+  const { directory, stem } = pathParts(file);
+  const map = index.covers.get(directory.toLowerCase());
+  if (!map) return null;
+
+  const direct = map.get(stem.toLowerCase());
+  if (direct) return direct;
+
+  for (const name of COVER_NAMES) {
+    const candidate = map.get(name);
+    if (candidate) return candidate;
+  }
+
+  return null;
+}
+
+function imageMimeFromName(name) {
+  const extension = String(name || "").toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] || "";
+  if (extension === "png") return "image/png";
+  if (extension === "webp") return "image/webp";
+  if (extension === "gif") return "image/gif";
+  if (extension === "avif") return "image/avif";
+  if (extension === "bmp") return "image/bmp";
+  return "image/jpeg";
+}
+
+function sidecarCoverBlob(file) {
+  if (!file || !Number.isFinite(file.size) || file.size <= 0 || file.size > MAX_SIDECAR_COVER_BYTES) {
+    return null;
+  }
+
+  const type = (file.type || imageMimeFromName(file.name)).toLowerCase();
+  try {
+    return file.slice(0, file.size, type);
+  } catch {
+    return null;
+  }
+}
+
+async function readLyricsSidecar(file) {
+  if (!file || !Number.isFinite(file.size) || file.size <= 0) return "";
+  try {
+    const text = await file.slice(0, MAX_LYRICS_CHARS * 4).text();
+    return text.slice(0, MAX_LYRICS_CHARS);
+  } catch {
+    return "";
+  }
 }
 
 function getTrackKind(track) {
@@ -321,6 +639,380 @@ function captureVideoThumbnail(file, signal) {
     video.src = url;
   });
 }
+
+function isStreamTrack(track) {
+  return Boolean(track && typeof track.url === "string" && track.url);
+}
+
+function isHlsTrack(track) {
+  return Boolean(
+    track &&
+      (track.streamType === "hls" || (track.url && isHlsUrl(track.url)))
+  );
+}
+
+function isLiveTrack(track) {
+  return Boolean(track && track.live);
+}
+
+function isHlsUrl(url) {
+  try {
+    return /\.m3u8$/i.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isDashUrl(url) {
+  try {
+    return /\.mpd$/i.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isKnownMediaUrl(url) {
+  try {
+    const pathname = new URL(url).pathname;
+    return AUDIO_EXTENSIONS.test(pathname) || VIDEO_EXTENSIONS.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+function normalizeStreamUrl(value) {
+  const text = String(value || "").trim();
+  if (!text) throw new Error("Informe a URL do stream.");
+
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error("URL inválida. Inclua https:// ou http://.");
+  }
+
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("Use apenas links HTTP ou HTTPS.");
+  }
+
+  if (UNSUPPORTED_STREAM_HOSTS.test(url.hostname)) {
+    throw new Error("Links do YouTube, Netflix e outros serviços com DRM não são suportados. Use um link direto ou HLS.");
+  }
+
+  return url.href;
+}
+
+function describeStream(url, customTitle) {
+  const parsedUrl = new URL(url);
+  const custom = String(customTitle || "").trim();
+  if (custom) {
+    return { title: custom, artist: parsedUrl.hostname, fileName: custom };
+  }
+
+  const segments = parsedUrl.pathname.split("/").filter(Boolean);
+  let name = segments.pop() || "";
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+  }
+
+  name = name
+    .replace(/\.(m3u8|mpd|mp4|m4v|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i, "")
+    .replace(/[_-]+/g, " ")
+    .trim();
+
+  const generic = !name || /^(index|playlist|master|manifest|stream|live|media|video|audio|chunklist)$/i.test(name);
+  if (generic) {
+    return { title: parsedUrl.hostname, artist: "Streaming", fileName: parsedUrl.hostname };
+  }
+
+  const parsed = parseTrackName(name);
+  return {
+    title: parsed.title,
+    artist: parsed.artist === "Artista desconhecido" ? parsedUrl.hostname : parsed.artist,
+    fileName: name
+  };
+}
+
+function loadHlsLibrary() {
+  if (typeof window.Hls !== "undefined") return Promise.resolve(window.Hls);
+  if (hlsLibraryPromise) return hlsLibraryPromise;
+
+  hlsLibraryPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = HLS_SCRIPT;
+    script.async = true;
+    script.onload = () => {
+      if (typeof window.Hls !== "undefined") {
+        resolve(window.Hls);
+        return;
+      }
+      hlsLibraryPromise = null;
+      reject(new Error("O suporte a HLS não ficou disponível."));
+    };
+    script.onerror = () => {
+      hlsLibraryPromise = null;
+      reject(new Error("Não foi possível carregar o suporte a HLS."));
+    };
+    document.head.append(script);
+  });
+
+  return hlsLibraryPromise;
+}
+
+function probeNativeStream(url, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+
+    const probe = document.createElement("video");
+    let settled = false;
+    let timer = 0;
+
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      probe.removeAttribute("src");
+      try {
+        probe.load();
+      } catch {
+      }
+      callback(value);
+    };
+
+    const onAbort = () => finish(reject, abortError());
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    timer = window.setTimeout(() => {
+      finish(reject, new Error("O link demorou para responder."));
+    }, 20000);
+
+    probe.preload = "metadata";
+    probe.muted = true;
+    probe.playsInline = true;
+
+    probe.addEventListener("loadedmetadata", () => {
+      const duration = Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : 0;
+      finish(resolve, {
+        duration,
+        live: !Number.isFinite(probe.duration),
+        hasVideo: probe.videoWidth > 0 && probe.videoHeight > 0,
+        streamType: "direct",
+        type: ""
+      });
+    });
+
+    probe.addEventListener("error", () => {
+      finish(reject, new Error("Não foi possível abrir este link."));
+    });
+
+    probe.src = url;
+  });
+}
+
+async function probeHlsStream(url, signal) {
+  const Hls = await loadHlsLibrary();
+  if (signal?.aborted) throw abortError();
+
+  if (!Hls.isSupported()) {
+    if (audio.canPlayType("application/vnd.apple.mpegurl")) {
+      const result = await probeNativeStream(url, signal);
+      return { ...result, streamType: "hls" };
+    }
+    throw new Error("Este navegador não reproduz HLS.");
+  }
+
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+
+    const probe = document.createElement("video");
+    const instance = new Hls({ enableWorker: false, lowLatencyMode: true });
+    let settled = false;
+    let timer = 0;
+    let manifestLive = null;
+
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      try {
+        instance.destroy();
+      } catch {
+      }
+      probe.removeAttribute("src");
+      try {
+        probe.load();
+      } catch {
+      }
+      callback(value);
+    };
+
+    const onAbort = () => finish(reject, abortError());
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    timer = window.setTimeout(() => {
+      finish(reject, new Error("O stream demorou para responder."));
+    }, 20000);
+
+    instance.on(Hls.Events.ERROR, (event, data) => {
+      if (!data.fatal) return;
+      finish(reject, new Error("Não foi possível abrir este stream HLS."));
+    });
+
+    instance.on(Hls.Events.LEVEL_LOADED, (event, data) => {
+      if (data?.details) manifestLive = Boolean(data.details.live);
+    });
+
+    probe.preload = "metadata";
+    probe.muted = true;
+    probe.playsInline = true;
+
+    probe.addEventListener("loadedmetadata", () => {
+      const duration = Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : 0;
+      const levelsLive =
+        Array.isArray(instance.levels) &&
+        instance.levels.some((level) => Boolean(level?.details?.live));
+      const live = manifestLive === true || levelsLive || !Number.isFinite(probe.duration);
+      finish(resolve, {
+        duration: live ? 0 : duration,
+        live,
+        hasVideo: probe.videoWidth > 0 && probe.videoHeight > 0,
+        streamType: "hls",
+        type: "application/vnd.apple.mpegurl"
+      });
+    });
+
+    instance.on(Hls.Events.MEDIA_ATTACHED, () => {
+      instance.loadSource(url);
+    });
+
+    instance.attachMedia(probe);
+  });
+}
+
+async function probeStream(url, signal) {
+  if (isDashUrl(url)) {
+    throw new Error("DASH (.mpd) ainda não é suportado. Use HLS (.m3u8) ou um link direto.");
+  }
+
+  if (isHlsUrl(url)) {
+    return probeHlsStream(url, signal);
+  }
+
+  try {
+    return await probeNativeStream(url, signal);
+  } catch (error) {
+    if (signal?.aborted || error?.name === "AbortError") throw error;
+    if (!isKnownMediaUrl(url)) {
+      try {
+        return await probeHlsStream(url, signal);
+      } catch {
+      }
+    }
+    throw error;
+  }
+}
+
+async function addStream(rawUrl, rawTitle) {
+  const url = normalizeStreamUrl(rawUrl);
+  const fingerprint = `${STREAM_FINGERPRINT_PREFIX}${url}`;
+  if (state.tracks.some((track) => track.url === url || track.fingerprint === fingerprint)) {
+    throw new Error("Este link já está na biblioteca.");
+  }
+
+  const controller = new AbortController();
+  streamProbeController = controller;
+
+  try {
+    const info = await probeStream(url, controller.signal);
+    if (controller.signal.aborted) return false;
+
+    const parsed = describeStream(url, rawTitle);
+    const track = {
+      id: crypto.randomUUID(),
+      title: parsed.title,
+      artist: parsed.artist,
+      album: "",
+      fileName: parsed.fileName,
+      fingerprint,
+      duration: info.duration || 0,
+      size: 0,
+      lastModified: 0,
+      type: info.type || "",
+      kind: info.hasVideo ? "video" : "audio",
+      url,
+      streamType: info.streamType,
+      live: Boolean(info.live),
+      addedAt: Date.now()
+    };
+
+    await putTrack(track);
+    state.tracks = await getAllTracks();
+    renderLibrary();
+    toast(`“${track.title}” adicionado à biblioteca.`);
+    return true;
+  } finally {
+    if (streamProbeController === controller) streamProbeController = null;
+  }
+}
+
+function setStreamBusy(busy) {
+  els.streamSubmit.disabled = busy;
+  els.streamSubmit.textContent = busy ? "Verificando…" : "Adicionar";
+  els.streamUrl.disabled = busy;
+  els.streamTitleInput.disabled = busy;
+}
+
+function showStreamError(message) {
+  els.streamError.textContent = message;
+  els.streamError.hidden = false;
+}
+
+function openStreamDialog() {
+  streamProbeController?.abort();
+  els.streamForm.reset();
+  els.streamError.hidden = true;
+  els.streamError.textContent = "";
+  setStreamBusy(false);
+
+  if (typeof els.streamDialog.showModal === "function") {
+    els.streamDialog.showModal();
+  } else {
+    els.streamDialog.setAttribute("open", "");
+  }
+
+  window.setTimeout(() => els.streamUrl.focus(), 30);
+}
+
+async function submitStream(event) {
+  event.preventDefault();
+  if (streamProbeController) return;
+
+  els.streamError.hidden = true;
+  setStreamBusy(true);
+
+  try {
+    const added = await addStream(els.streamUrl.value, els.streamTitleInput.value);
+    if (added) {
+      els.streamDialog.close();
+      els.addStream.focus();
+    }
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    showStreamError(error?.message || "Não foi possível adicionar este link.");
+  } finally {
+    setStreamBusy(false);
+  }
+}
+
 
 function parseTrackName(fileName) {
   const base = String(fileName || "")
@@ -699,6 +1391,16 @@ function createTrackRow(track, index) {
     cover.append(badge);
   }
 
+  if (isStreamTrack(track)) {
+    const badge = document.createElement("span");
+    badge.className = "track-stream-badge";
+    if (track.live) badge.classList.add("is-live");
+    badge.title = track.live ? "Streaming ao vivo" : "Streaming";
+    badge.setAttribute("aria-hidden", "true");
+    badge.append(icon("i-link"));
+    cover.append(badge);
+  }
+
   const text = document.createElement("span");
   text.className = "track-text";
 
@@ -715,7 +1417,14 @@ function createTrackRow(track, index) {
 
   const duration = document.createElement("span");
   duration.className = "track-duration";
-  duration.textContent = formatTime(track.duration);
+  if (track.live) {
+    duration.classList.add("is-live");
+    duration.textContent = "AO VIVO";
+  } else if (isStreamTrack(track) && !track.duration) {
+    duration.textContent = "—";
+  } else {
+    duration.textContent = formatTime(track.duration);
+  }
 
   open.append(indexBox, main, duration);
 
@@ -779,7 +1488,13 @@ function updateKicker() {
     return;
   }
 
-  const video = isVideoTrack(currentTrack());
+  const track = currentTrack();
+  if (isLiveTrack(track)) {
+    els.nowKicker.textContent = state.playing ? "Ao vivo" : "Ao vivo · pausado";
+    return;
+  }
+
+  const video = isVideoTrack(track);
   if (state.playing) {
     els.nowKicker.textContent = video ? "Reproduzindo vídeo" : "Tocando agora";
   } else {
@@ -795,9 +1510,11 @@ function updateNowPlaying() {
     els.nowArtist.textContent = "Adicione músicas ou vídeos para começar";
     els.nowCover.classList.remove("has-art");
     els.nowCover.style.backgroundImage = "";
-    document.title = "MusicPlay";
+    document.title = "AlivePlayer";
     updateKicker();
     updateVideoPresentation(null);
+    if (els.lyricsDialog.open) els.lyricsDialog.close();
+    if (els.lyricsEditorDialog.open) els.lyricsEditorDialog.close();
 
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = null;
@@ -810,7 +1527,7 @@ function updateNowPlaying() {
   const artworkUrl = buildArtwork(track);
   els.nowCover.style.backgroundImage = `url("${artworkUrl}")`;
   els.nowCover.classList.add("has-art");
-  document.title = `${track.title} · MusicPlay`;
+  document.title = `${track.title} · AlivePlayer`;
   updateKicker();
   updateVideoPresentation(track);
 
@@ -825,12 +1542,276 @@ function updateNowPlaying() {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artist,
-        album: track.album || "MusicPlay",
+        album: track.album || "AlivePlayer",
         artwork: [artwork]
       });
     } catch {
     }
   }
+
+  if (els.lyricsDialog.open) renderLyrics();
+}
+
+function syncLyricsStyleUI() {
+  const style = LYRICS_STYLES.has(state.settings.lyricsStyle)
+    ? state.settings.lyricsStyle
+    : DEFAULT_SETTINGS.lyricsStyle;
+
+  els.lyricsDialog.dataset.style = style;
+  els.lyricsStyles.querySelectorAll(".lyrics-style").forEach((button) => {
+    const active = button.dataset.style === style;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+}
+
+function lyricsArtworkUrl(track) {
+  if (!track) return "";
+  return getCoverUrl(track) || buildArtwork(track);
+}
+
+function renderLyrics() {
+  const track = currentTrack();
+  const raw = String(track?.lyrics || "");
+  const parsed = track ? AudioLyrics.parse(raw) : { synced: false, lines: [] };
+  const effectiveSynced = parsed.synced && !isLiveTrack(track);
+
+  lyricsView = {
+    trackId: track?.id || null,
+    synced: effectiveSynced,
+    lines: [],
+    activeIndex: -1
+  };
+
+  const artwork = lyricsArtworkUrl(track);
+  if (artwork) {
+    els.lyricsCover.style.backgroundImage = `url("${artwork}")`;
+    els.lyricsCover.classList.add("has-art");
+    els.lyricsDialog.style.setProperty("--lyrics-cover", `url("${artwork}")`);
+  } else {
+    els.lyricsCover.style.backgroundImage = "";
+    els.lyricsCover.classList.remove("has-art");
+    els.lyricsDialog.style.setProperty("--lyrics-cover", "none");
+  }
+
+  els.lyricsTitle.textContent = track?.title || "Nenhuma mídia";
+  els.lyricsArtist.textContent = track?.artist || "Selecione uma música para ver a letra";
+  els.lyricsEditBtn.disabled = !track;
+  els.lyricsAddBtn.disabled = !track;
+  els.lyricsEditBtn.textContent = track?.lyrics ? "Editar letra" : "Adicionar letra";
+  els.lyricsStatus.textContent = !track
+    ? "Sem mídia"
+    : !parsed.lines.length
+      ? "Sem letra"
+      : effectiveSynced
+        ? "Letra sincronizada"
+        : "Texto simples";
+  els.lyricsDialog.dataset.synced = String(effectiveSynced);
+  els.lyricsDialog.classList.remove("has-active");
+
+  const hasLyrics = parsed.lines.length > 0;
+  els.lyricsScroll.hidden = !hasLyrics;
+  els.lyricsEmpty.hidden = hasLyrics;
+  els.lyricsScroll.replaceChildren();
+
+  if (!hasLyrics) {
+    els.lyricsEmptyTitle.textContent = track
+      ? "Sem letra para esta música"
+      : "Nenhuma mídia em reprodução";
+    els.lyricsEmptyText.textContent = track
+      ? "Adicione um arquivo .lrc sincronizado ou cole o texto para acompanhar a reprodução."
+      : "Escolha uma música na biblioteca para ver ou adicionar a letra.";
+  } else {
+    const fragment = document.createDocumentFragment();
+    for (const line of parsed.lines) {
+      const node = document.createElement(effectiveSynced ? "button" : "p");
+      node.className = "lyric-line";
+      node.textContent = line.text || "♪";
+
+      if (effectiveSynced) {
+        node.type = "button";
+        node.dataset.time = String(line.time);
+        node.title = `Ir para ${formatTime(line.time)}`;
+        node.setAttribute("aria-label", `${line.text || "Linha"} — ir para ${formatTime(line.time)}`);
+        node.addEventListener("click", () => seekToLyric(line.time));
+      }
+
+      lyricsView.lines.push({ ...line, element: node });
+      fragment.append(node);
+    }
+    els.lyricsScroll.append(fragment);
+  }
+
+  syncLyricsStyleUI();
+
+  if (hasLyrics) {
+    window.requestAnimationFrame(() => {
+      updateLyricsProgress(true);
+      if (state.settings.lyricsStyle !== "clean") scrollActiveLyric(true);
+    });
+  }
+}
+
+function scrollActiveLyric(instant = false) {
+  if (state.settings.lyricsStyle === "clean") return;
+  const line = lyricsView.lines[lyricsView.activeIndex]?.element;
+  if (!line) return;
+
+  window.cancelAnimationFrame(lyricsScrollFrame);
+  lyricsScrollFrame = window.requestAnimationFrame(() => {
+    if (!els.lyricsDialog.open) return;
+    const reduceMotion =
+      state.settings.reduceMotion ||
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    const ratio = state.settings.lyricsStyle === "stage" ? 0.5 : 0.36;
+    const top =
+      line.offsetTop -
+      els.lyricsScroll.clientHeight * ratio +
+      line.offsetHeight / 2;
+
+    els.lyricsScroll.scrollTo({
+      top: Math.max(0, top),
+      behavior: instant || reduceMotion ? "auto" : "smooth"
+    });
+  });
+}
+
+function updateLyricsProgress(force = false) {
+  if (!els.lyricsDialog.open || !lyricsView.synced || !lyricsView.lines.length) return;
+
+  const track = currentTrack();
+  if (!track || track.id !== lyricsView.trackId || isLiveTrack(track)) return;
+
+  const currentTime = Number(audio.currentTime);
+  if (!Number.isFinite(currentTime)) return;
+
+  const index = AudioLyrics.findActive(lyricsView.lines, currentTime + 0.08);
+  if (index === lyricsView.activeIndex && !force) return;
+
+  lyricsView.activeIndex = index;
+  lyricsView.lines.forEach((line, lineIndex) => {
+    line.element.classList.toggle("is-active", lineIndex === index);
+    line.element.classList.toggle("is-near", Math.abs(lineIndex - index) === 1);
+  });
+  els.lyricsDialog.classList.toggle("has-active", index >= 0);
+
+  if (index >= 0) scrollActiveLyric(force);
+}
+
+function seekToLyric(time) {
+  const track = currentTrack();
+  if (!track || isLiveTrack(track) || !Number.isFinite(time)) return;
+
+  const duration = Number.isFinite(audio.duration) ? audio.duration : time;
+  audio.currentTime = Math.min(Math.max(time, 0), Math.max(duration - 0.05, 0));
+  updateTimeline();
+  updateLyricsProgress(true);
+  saveProgressNow();
+}
+
+function setLyricsStyle(style, { persist = true } = {}) {
+  if (!LYRICS_STYLES.has(style)) return;
+  state.settings.lyricsStyle = style;
+  syncLyricsStyleUI();
+  if (persist) saveSettings();
+  if (style !== "clean") scrollActiveLyric(true);
+}
+
+function openLyricsDialog() {
+  const track = currentTrack();
+  if (!track) {
+    toast("Escolha uma música para ver a letra.");
+    return;
+  }
+
+  renderLyrics();
+  if (typeof els.lyricsDialog.showModal === "function") {
+    els.lyricsDialog.showModal();
+  } else {
+    els.lyricsDialog.setAttribute("open", "");
+  }
+
+  window.requestAnimationFrame(() => {
+    updateLyricsProgress(true);
+    if (state.settings.lyricsStyle !== "clean") scrollActiveLyric(true);
+    els.lyricsCloseBtn.focus();
+  });
+}
+
+function openLyricsEditor() {
+  const track = currentTrack();
+  if (!track) {
+    toast("Escolha uma música para adicionar a letra.");
+    return;
+  }
+
+  els.lyricsEditorTitle.textContent = track.lyrics
+    ? `Editar letra · ${track.title}`
+    : `Adicionar letra · ${track.title}`;
+  els.lyricsTextarea.value = track.lyrics || "";
+  els.lyricsEditorFile.hidden = true;
+  els.lyricsEditorFile.textContent = "";
+  els.lyricsClearBtn.hidden = !track.lyrics;
+  els.lyricsFileInput.value = "";
+
+  if (typeof els.lyricsEditorDialog.showModal === "function") {
+    els.lyricsEditorDialog.showModal();
+  } else {
+    els.lyricsEditorDialog.setAttribute("open", "");
+  }
+
+  window.setTimeout(() => els.lyricsTextarea.focus(), 30);
+}
+
+async function readLyricsEditorFile(file) {
+  if (!file) return;
+  if (!Number.isFinite(file.size) || file.size > MAX_LYRICS_CHARS * 4) {
+    toast("O arquivo de letra é muito grande.");
+    return;
+  }
+
+  try {
+    const text = await file.slice(0, MAX_LYRICS_CHARS * 4).text();
+    els.lyricsTextarea.value = text.replace(/\r\n?/g, "\n").slice(0, MAX_LYRICS_CHARS);
+    els.lyricsEditorFile.textContent = file.name;
+    els.lyricsEditorFile.hidden = false;
+    els.lyricsTextarea.focus();
+  } catch {
+    toast("Não foi possível ler o arquivo de letra.");
+  }
+}
+
+async function saveLyrics() {
+  const track = currentTrack();
+  if (!track) return;
+
+  const text = els.lyricsTextarea.value.replace(/\r\n?/g, "\n").trim();
+  if (text.length > MAX_LYRICS_CHARS) {
+    toast("A letra é muito longa.");
+    return;
+  }
+
+  els.lyricsEditorSave.disabled = true;
+  try {
+    if (text) {
+      track.lyrics = text;
+      track.lyricsSource = "manual";
+    } else {
+      delete track.lyrics;
+      delete track.lyricsSource;
+    }
+    await putTrack(track);
+  } catch {
+    toast("Não foi possível salvar a letra.");
+    return;
+  } finally {
+    els.lyricsEditorSave.disabled = false;
+  }
+
+  els.lyricsEditorDialog.close();
+  if (els.lyricsDialog.open) renderLyrics();
+  toast(text ? "Letra salva." : "Letra removida.");
 }
 
 async function exitVideoPip() {
@@ -884,10 +1865,11 @@ function updateVideoPresentation(track) {
 
   els.videoPipBtn.hidden = !video || !pipSupported;
   els.videoStage.hidden = !video;
+  els.videoLiveBadge.hidden = !video || !isLiveTrack(track);
   document.body.classList.toggle("is-video", video);
 
   if (video) {
-    audio.setAttribute("aria-label", `Vídeo: ${track.title}, de ${track.artist}`);
+    audio.setAttribute("aria-label", `${track.live ? "Vídeo ao vivo" : "Vídeo"}: ${track.title}, de ${track.artist}`);
     const poster = getCoverUrl(track) || buildArtwork(track);
     if (poster) audio.setAttribute("poster", poster);
     else audio.removeAttribute("poster");
@@ -998,6 +1980,7 @@ function updateControlStates() {
   els.playBtn.disabled = !hasTracks;
   els.prevBtn.disabled = !hasTracks;
   els.nextBtn.disabled = !hasTracks;
+  els.lyricsBtn.disabled = !state.currentId;
 
   els.shuffleBtn.classList.toggle("is-active", state.shuffle);
   els.shuffleBtn.setAttribute("aria-pressed", String(state.shuffle));
@@ -1015,12 +1998,14 @@ function updateControlStates() {
     els.repeatBtn.title = "Repetir: desativado";
   }
 
-  els.seek.disabled = !state.currentId;
+  els.seek.disabled = !state.currentId || isLiveTrack(currentTrack());
   updateVolumeUI();
 }
 
 function updateMediaSessionPosition() {
   if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") return;
+  const track = currentTrack();
+  if (isLiveTrack(track)) return;
   const duration = audio.duration;
   if (!state.currentId || !Number.isFinite(duration) || duration <= 0) return;
 
@@ -1035,6 +2020,17 @@ function updateMediaSessionPosition() {
 }
 
 function updateTimeline() {
+  const track = currentTrack();
+  if (isLiveTrack(track) || audio.duration === Infinity) {
+    els.currentTime.textContent = "";
+    els.duration.textContent = "AO VIVO";
+    els.seek.max = "0";
+    els.seek.value = "0";
+    els.seek.disabled = true;
+    setRangeFill(els.seek, 0);
+    return;
+  }
+
   const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
   const current = Math.min(Math.max(audio.currentTime || 0, 0), duration || 0);
 
@@ -1071,9 +2067,9 @@ async function clearProgress(id) {
 }
 
 function saveProgressNow() {
-  if (!metadataReady) return;
+  if (!metadataReady || !state.settings.resumePlayback) return;
   const track = currentTrack();
-  if (!track || track.id === discardProgressFor) return;
+  if (!track || track.id === discardProgressFor || isLiveTrack(track)) return;
   const duration = audio.duration;
   if (!Number.isFinite(duration) || duration <= 0) return;
 
@@ -1118,9 +2114,164 @@ function flushState() {
   persistState();
 }
 
+function destroyMediaSource() {
+  if (hlsInstance) {
+    try {
+      hlsInstance.destroy();
+    } catch {
+    }
+    hlsInstance = null;
+  }
+
+  hlsReady = false;
+  pendingAutoplay = false;
+
+  if (audioUrl) {
+    URL.revokeObjectURL(audioUrl);
+    audioUrl = null;
+  }
+
+  audio.removeAttribute("src");
+  try {
+    audio.load();
+  } catch {
+  }
+}
+
+function applyStreamQuality() {
+  if (!hlsInstance || !Array.isArray(hlsInstance.levels) || !hlsInstance.levels.length) return;
+
+  const setting = state.settings.streamQuality;
+  if (setting === "auto") {
+    hlsInstance.autoLevelCapping = -1;
+    hlsInstance.nextLevel = -1;
+    return;
+  }
+
+  const maxHeight = Number(setting);
+  if (!Number.isFinite(maxHeight)) return;
+
+  let best = -1;
+  let hasHeight = false;
+  hlsInstance.levels.forEach((level, index) => {
+    if (Number.isFinite(level.height) && level.height > 0) {
+      hasHeight = true;
+      if (level.height <= maxHeight) best = index;
+    }
+  });
+
+  if (!hasHeight) return;
+  if (best < 0) best = 0;
+
+  hlsInstance.autoLevelCapping = best;
+  hlsInstance.nextLevel = -1;
+}
+
+async function attachHlsTrack(track, token, autoplay) {
+  let Hls;
+  try {
+    Hls = await loadHlsLibrary();
+  } catch (error) {
+    toast(error?.message || "Não foi possível carregar o suporte a HLS.");
+    return false;
+  }
+
+  if (token !== loadToken) return false;
+
+  if (!Hls.isSupported()) {
+    if (audio.canPlayType("application/vnd.apple.mpegurl")) {
+      audio.src = track.url;
+      audio.load();
+      if (autoplay) playAudio();
+      return true;
+    }
+    toast("Este navegador não reproduz HLS.");
+    return false;
+  }
+
+  hlsReady = false;
+  pendingAutoplay = Boolean(autoplay);
+
+  const instance = new Hls({
+    enableWorker: false,
+    lowLatencyMode: true,
+    backBufferLength: 90
+  });
+  hlsInstance = instance;
+
+  instance.on(Hls.Events.MEDIA_ATTACHED, () => {
+    if (hlsInstance !== instance) return;
+    instance.loadSource(track.url);
+  });
+
+  instance.on(Hls.Events.MANIFEST_PARSED, () => {
+    if (hlsInstance !== instance) return;
+    hlsReady = true;
+    applyStreamQuality();
+    if (pendingAutoplay) {
+      pendingAutoplay = false;
+      playAudio();
+    }
+  });
+
+  instance.on(Hls.Events.ERROR, (event, data) => {
+    if (hlsInstance !== instance || !data.fatal) return;
+
+    if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !instance.networkRetried) {
+      instance.networkRetried = true;
+      try {
+        instance.startLoad();
+      } catch {
+      }
+      return;
+    }
+
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !instance.mediaRetried) {
+      instance.mediaRetried = true;
+      try {
+        instance.recoverMediaError();
+      } catch {
+      }
+      return;
+    }
+
+    hlsReady = false;
+    pendingAutoplay = false;
+    state.playing = false;
+    updatePlaybackUI();
+    toast("Não foi possível carregar este stream.");
+    try {
+      instance.destroy();
+    } catch {
+    }
+    if (hlsInstance === instance) hlsInstance = null;
+  });
+
+  try {
+    instance.attachMedia(audio);
+  } catch {
+    toast("Não foi possível preparar este stream.");
+    try {
+      instance.destroy();
+    } catch {
+    }
+    if (hlsInstance === instance) hlsInstance = null;
+    return false;
+  }
+
+  return true;
+}
+
 async function playAudio() {
   if (!state.currentId) return;
-  if (!audio.getAttribute("src")) return;
+
+  const track = currentTrack();
+  if (track && isHlsTrack(track) && hlsInstance && !hlsReady) {
+    pendingAutoplay = true;
+    return;
+  }
+
+  if (!audio.getAttribute("src") && !hlsInstance) return;
 
   try {
     await audio.play();
@@ -1136,16 +2287,19 @@ async function loadTrack(track, { autoplay = false, announceResume: shouldAnnoun
 
   const token = ++loadToken;
   saveProgressNow();
-  exitVideoPip();
+  audio.pause();
+  await exitVideoPip();
   metadataReady = false;
   state.currentId = track.id;
   saveState();
 
   let progress = null;
-  try {
-    progress = await getProgress(track.id);
-  } catch {
-    progress = null;
+  if (state.settings.resumePlayback && !isLiveTrack(track)) {
+    try {
+      progress = await getProgress(track.id);
+    } catch {
+      progress = null;
+    }
   }
 
   if (token !== loadToken) return;
@@ -1153,14 +2307,37 @@ async function loadTrack(track, { autoplay = false, announceResume: shouldAnnoun
   pendingResume = progress && Number.isFinite(progress.time) ? Math.max(0, progress.time) : 0;
   announceResume = Boolean(shouldAnnounce && autoplay);
 
-  if (audioUrl) {
-    URL.revokeObjectURL(audioUrl);
-    audioUrl = null;
+  destroyMediaSource();
+  audio.playbackRate = state.settings.defaultRate;
+
+  if (track.url) {
+    if (isHlsTrack(track)) {
+      const attached = await attachHlsTrack(track, token, autoplay);
+      if (token !== loadToken) return;
+      if (!attached) {
+        updateNowPlaying();
+        updatePlaybackUI();
+        updateControlStates();
+        updateTimeline();
+        return;
+      }
+    } else {
+      audio.src = track.url;
+      audio.load();
+    }
+  } else if (track.blob) {
+    audioUrl = URL.createObjectURL(track.blob);
+    audio.src = audioUrl;
+    audio.load();
+  } else {
+    toast("Esta mídia não tem uma fonte reproduzível.");
+    updateNowPlaying();
+    updatePlaybackUI();
+    updateControlStates();
+    updateTimeline();
+    return;
   }
 
-  audioUrl = URL.createObjectURL(track.blob);
-  audio.src = audioUrl;
-  audio.load();
   discardProgressFor = null;
 
   updateNowPlaying();
@@ -1168,14 +2345,8 @@ async function loadTrack(track, { autoplay = false, announceResume: shouldAnnoun
   updateControlStates();
   updateTimeline();
 
-  if (autoplay) {
-    try {
-      await audio.play();
-    } catch {
-      state.playing = false;
-      updatePlaybackUI();
-      toast("Não foi possível iniciar a reprodução.");
-    }
+  if (autoplay && !isHlsTrack(track)) {
+    await playAudio();
   }
 }
 
@@ -1338,14 +2509,16 @@ async function handleEnded() {
 
 function handleLoadedMetadata() {
   metadataReady = true;
+  audio.playbackRate = state.settings.defaultRate;
+  const track = currentTrack();
+  const live = isLiveTrack(track) || audio.duration === Infinity;
   const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
 
-  if (pendingResume > 5 && duration && pendingResume < duration - 3) {
+  if (!live && state.settings.resumePlayback && pendingResume > 5 && duration && pendingResume < duration - 3) {
     const position = Math.min(pendingResume, Math.max(duration - 1, 0));
     audio.currentTime = position;
 
     if (announceResume) {
-      const track = currentTrack();
       toast(`Retomando${track ? ` "${track.title}"` : ""} de ${formatTime(pendingResume)}.`);
     }
   }
@@ -1434,12 +2607,14 @@ async function importFiles(fileList) {
     return;
   }
 
-  const files = Array.from(fileList || []).filter(isMediaFile);
+  const allFiles = Array.from(fileList || []);
+  const files = allFiles.filter(isMediaFile);
   if (!files.length) {
     toast("Nenhum arquivo de áudio ou vídeo compatível foi encontrado.");
     return;
   }
 
+  const sidecars = buildSidecarIndex(allFiles);
   state.importing = true;
   importController = new AbortController();
   const signal = importController.signal;
@@ -1516,12 +2691,31 @@ async function importFiles(fileList) {
       const metadata = inspection.metadata || {};
       const kind = media.hasVideo ? "video" : "audio";
       let artwork = metadata.artwork || null;
+      let lyrics = String(metadata.lyrics || "").trim();
+      let lyricsSource = lyrics ? "embedded" : "";
+
+      if (!artwork) {
+        const coverSidecar = findCoverSidecar(file, sidecars);
+        if (coverSidecar) artwork = sidecarCoverBlob(coverSidecar);
+      }
 
       if (!artwork && kind === "video") {
         artwork = await captureVideoThumbnail(file, signal);
         if (signal.aborted) {
           cancelled = true;
           break;
+        }
+      }
+
+      if (!lyrics) {
+        const lyricsSidecar = findLyricsSidecar(file, sidecars);
+        if (lyricsSidecar) {
+          lyrics = (await readLyricsSidecar(lyricsSidecar)).trim();
+          if (lyrics) lyricsSource = "lrc";
+          if (signal.aborted) {
+            cancelled = true;
+            break;
+          }
         }
       }
 
@@ -1542,6 +2736,10 @@ async function importFiles(fileList) {
       };
 
       if (artwork) track.artwork = artwork;
+      if (lyrics) {
+        track.lyrics = lyrics;
+        track.lyricsSource = lyricsSource;
+      }
 
       try {
         await putTrack(track);
@@ -1589,6 +2787,12 @@ async function importFiles(fileList) {
 
 function openRemoveDialog(track) {
   pendingRemoval = track;
+
+  if (!state.settings.confirmRemoval) {
+    removeTrack(track.id);
+    return;
+  }
+
   els.removeDialogText.textContent = `“${track.title}” será removido da sua biblioteca. Essa ação não pode ser desfeita.`;
 
   if (typeof els.removeDialog.showModal === "function") {
@@ -1615,15 +2819,10 @@ async function removeTrack(id) {
     discardProgressFor = id;
     audio.pause();
     metadataReady = false;
-    if (audioUrl) {
-      URL.revokeObjectURL(audioUrl);
-      audioUrl = null;
-    }
-    audio.removeAttribute("src");
-    audio.load();
     state.currentId = null;
     state.playing = false;
     pendingResume = 0;
+    destroyMediaSource();
     discardProgressFor = null;
     updateNowPlaying();
     updatePlaybackUI();
@@ -1639,7 +2838,16 @@ async function removeTrack(id) {
 }
 
 function handleGlobalKeydown(event) {
-  if (els.removeDialog.open) return;
+  if (
+    els.removeDialog.open ||
+    els.streamDialog.open ||
+    els.settingsDialog.open ||
+    els.confirmDialog.open ||
+    els.lyricsDialog.open ||
+    els.lyricsEditorDialog.open
+  ) {
+    return;
+  }
 
   const target = event.target;
   const interactive = target instanceof Element && Boolean(target.closest("input, textarea, select, button, a, [contenteditable='true']"));
@@ -1675,6 +2883,11 @@ function handleGlobalKeydown(event) {
     event.preventDefault();
     toggleMute();
   }
+
+  if (event.key.toLowerCase() === "l") {
+    event.preventDefault();
+    openLyricsDialog();
+  }
 }
 
 function hasFilePayload(event) {
@@ -1700,7 +2913,7 @@ function setupMediaSession() {
       seekBy(details.seekOffset || 10);
     }],
     ["seekto", (details) => {
-      if (!state.currentId || !Number.isFinite(details.seekTime)) return;
+      if (!state.currentId || isLiveTrack(currentTrack()) || !Number.isFinite(details.seekTime)) return;
       audio.currentTime = Math.max(0, details.seekTime);
       updateTimeline();
     }],
@@ -1734,6 +2947,180 @@ function observePlayerHeight() {
   window.addEventListener("resize", sync);
 }
 
+function sanitizeSettings(raw) {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const rate = Number(source.defaultRate);
+
+  return {
+    resumePlayback:
+      typeof source.resumePlayback === "boolean"
+        ? source.resumePlayback
+        : DEFAULT_SETTINGS.resumePlayback,
+    defaultRate: RATE_VALUES.has(rate) ? rate : DEFAULT_SETTINGS.defaultRate,
+    streamQuality: STREAM_QUALITY_VALUES.has(source.streamQuality)
+      ? source.streamQuality
+      : DEFAULT_SETTINGS.streamQuality,
+    confirmRemoval:
+      typeof source.confirmRemoval === "boolean"
+        ? source.confirmRemoval
+        : DEFAULT_SETTINGS.confirmRemoval,
+    reduceMotion:
+      typeof source.reduceMotion === "boolean"
+        ? source.reduceMotion
+        : DEFAULT_SETTINGS.reduceMotion,
+    lyricsStyle: LYRICS_STYLES.has(source.lyricsStyle)
+      ? source.lyricsStyle
+      : DEFAULT_SETTINGS.lyricsStyle
+  };
+}
+
+async function loadSettings() {
+  try {
+    const stored = await chrome.storage.local.get(SETTINGS_KEY);
+    state.settings = sanitizeSettings(stored[SETTINGS_KEY]);
+  } catch {
+    state.settings = { ...DEFAULT_SETTINGS };
+  }
+}
+
+function applySettings() {
+  document.body.classList.toggle("reduce-motion", Boolean(state.settings.reduceMotion));
+  const rate = Number(state.settings.defaultRate) || 1;
+  if (audio.playbackRate !== rate) audio.playbackRate = rate;
+  applyStreamQuality();
+  syncLyricsStyleUI();
+}
+
+function saveSettings() {
+  try {
+    chrome.storage.local.set({ [SETTINGS_KEY]: state.settings }).catch(() => {
+    });
+  } catch {
+  }
+  applySettings();
+}
+
+function syncSettingsUI() {
+  els.settingResume.checked = state.settings.resumePlayback;
+  els.settingRate.value = String(state.settings.defaultRate);
+  els.settingQuality.value = state.settings.streamQuality;
+  els.settingConfirmRemove.checked = state.settings.confirmRemoval;
+  els.settingReduceMotion.checked = state.settings.reduceMotion;
+
+  const version = document.querySelector('meta[name="aliveplayer-version"]')?.content || "1.5.0";
+  els.settingsVersion.textContent = `Versão ${version}`;
+  updateSettingsInfo();
+}
+
+async function updateSettingsInfo() {
+  const total = state.tracks.length;
+  els.settingsLibraryInfo.textContent = total
+    ? `${total} ${total === 1 ? "mídia salva" : "mídias salvas"}.`
+    : "Nenhuma mídia salva.";
+  els.clearLibraryBtn.disabled = total === 0;
+
+  try {
+    const all = await chrome.storage.local.get(null);
+    const count = Object.keys(all).filter((key) => key.startsWith(PROGRESS_PREFIX)).length;
+    els.settingsProgressInfo.textContent = count
+      ? `${count} ${count === 1 ? "ponto salvo" : "pontos salvos"}.`
+      : "Nenhum ponto salvo.";
+    els.clearHistoryBtn.disabled = count === 0;
+  } catch {
+    els.settingsProgressInfo.textContent = "Remove os pontos salvos de todas as mídias.";
+    els.clearHistoryBtn.disabled = false;
+  }
+}
+
+function openSettingsDialog() {
+  syncSettingsUI();
+  if (typeof els.settingsDialog.showModal === "function") {
+    els.settingsDialog.showModal();
+  } else {
+    els.settingsDialog.setAttribute("open", "");
+  }
+  window.setTimeout(() => els.settingsClose.focus(), 30);
+}
+
+function openConfirm({ title, text, confirmLabel = "Confirmar", onConfirm }) {
+  els.confirmTitle.textContent = title;
+  els.confirmText.textContent = text;
+  els.confirmOk.textContent = confirmLabel;
+  pendingConfirmAction = onConfirm;
+
+  if (typeof els.confirmDialog.showModal === "function") {
+    els.confirmDialog.showModal();
+  } else {
+    const action = pendingConfirmAction;
+    pendingConfirmAction = null;
+    action?.();
+  }
+}
+
+async function clearPlaybackHistory() {
+  try {
+    const all = await chrome.storage.local.get(null);
+    const keys = Object.keys(all).filter((key) => key.startsWith(PROGRESS_PREFIX));
+    if (keys.length) await chrome.storage.local.remove(keys);
+    toast("Histórico de reprodução limpo.");
+    updateSettingsInfo();
+  } catch {
+    toast("Não foi possível limpar o histórico.");
+  }
+}
+
+async function clearLibrary() {
+  if (state.importing) {
+    toast("Aguarde a importação terminar antes de apagar a biblioteca.");
+    return;
+  }
+
+  audio.pause();
+  loadToken++;
+  state.currentId = null;
+  state.playing = false;
+  metadataReady = false;
+  pendingResume = 0;
+  discardProgressFor = null;
+  destroyMediaSource();
+
+  try {
+    const database = await openDatabase();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(STORE, "readwrite");
+      transaction.objectStore(STORE).clear();
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error("Limpeza cancelada."));
+    });
+
+    const all = await chrome.storage.local.get(null);
+    const keys = Object.keys(all).filter((key) => key.startsWith(PROGRESS_PREFIX));
+    if (keys.length) await chrome.storage.local.remove(keys);
+  } catch {
+    toast("Não foi possível apagar a biblioteca.");
+    return;
+  }
+
+  for (const url of coverUrlCache.values()) {
+    URL.revokeObjectURL(url);
+  }
+  coverUrlCache.clear();
+  artworkCache.clear();
+
+  state.tracks = [];
+  searchTerm = "";
+  els.searchInput.value = "";
+  els.clearSearch.hidden = true;
+  persistState();
+  renderLibrary();
+  updateNowPlaying();
+  updateTimeline();
+  updateControlStates();
+  updateSettingsInfo();
+  toast("Biblioteca apagada.");
+}
+
 function bindEvents() {
   const openFiles = () => els.fileInput.click();
   const openFolder = () => els.folderInput.click();
@@ -1742,6 +3129,9 @@ function bindEvents() {
   els.emptyAddFiles.addEventListener("click", openFiles);
   els.addFolder.addEventListener("click", openFolder);
   els.emptyAddFolder.addEventListener("click", openFolder);
+  els.addStream.addEventListener("click", openStreamDialog);
+  els.emptyAddStream.addEventListener("click", openStreamDialog);
+  els.settingsBtn.addEventListener("click", openSettingsDialog);
   els.cancelImport.addEventListener("click", cancelImport);
 
   els.fileInput.addEventListener("change", () => {
@@ -1796,6 +3186,65 @@ function bindEvents() {
     saveState();
   });
 
+  els.lyricsBtn.addEventListener("click", openLyricsDialog);
+
+  els.lyricsCloseBtn.addEventListener("click", () => {
+    els.lyricsDialog.close();
+  });
+
+  els.lyricsDialog.addEventListener("click", (event) => {
+    if (event.target === els.lyricsDialog) {
+      els.lyricsDialog.close();
+    }
+  });
+
+  els.lyricsDialog.addEventListener("close", () => {
+    window.cancelAnimationFrame(lyricsScrollFrame);
+    lyricsView.activeIndex = -1;
+  });
+
+  els.lyricsStyles.addEventListener("click", (event) => {
+    const button = event.target.closest(".lyrics-style");
+    if (!button) return;
+    setLyricsStyle(button.dataset.style);
+  });
+
+  els.lyricsEditBtn.addEventListener("click", openLyricsEditor);
+  els.lyricsAddBtn.addEventListener("click", openLyricsEditor);
+
+  els.lyricsEditorCancel.addEventListener("click", () => {
+    els.lyricsEditorDialog.close();
+  });
+
+  els.lyricsEditorDialog.addEventListener("click", (event) => {
+    if (event.target === els.lyricsEditorDialog) {
+      els.lyricsEditorDialog.close();
+    }
+  });
+
+  els.lyricsEditorSave.addEventListener("click", () => {
+    saveLyrics().catch(() => {
+      toast("Não foi possível salvar a letra.");
+    });
+  });
+
+  els.lyricsImportBtn.addEventListener("click", () => {
+    els.lyricsFileInput.click();
+  });
+
+  els.lyricsFileInput.addEventListener("change", () => {
+    const file = els.lyricsFileInput.files?.[0];
+    els.lyricsFileInput.value = "";
+    if (file) readLyricsEditorFile(file);
+  });
+
+  els.lyricsClearBtn.addEventListener("click", () => {
+    els.lyricsTextarea.value = "";
+    els.lyricsEditorFile.hidden = true;
+    els.lyricsEditorFile.textContent = "";
+    els.lyricsTextarea.focus();
+  });
+
   els.volumeRange.addEventListener("input", () => {
     setVolume(Number(els.volumeRange.value));
   });
@@ -1832,15 +3281,18 @@ function bindEvents() {
 
   audio.addEventListener("timeupdate", () => {
     updateTimeline();
+    updateLyricsProgress();
     if (Date.now() - lastProgressSave >= PROGRESS_SAVE_INTERVAL) {
       saveProgressNow();
     }
   });
 
   audio.addEventListener("loadedmetadata", handleLoadedMetadata);
+  audio.addEventListener("loadedmetadata", () => updateLyricsProgress(true));
   audio.addEventListener("durationchange", updateTimeline);
   audio.addEventListener("seeked", () => {
     updateTimeline();
+    updateLyricsProgress(true);
     saveProgressNow();
   });
 
@@ -1851,10 +3303,12 @@ function bindEvents() {
 
   audio.addEventListener("error", () => {
     if (!state.currentId) return;
+    if (hlsInstance) return;
+    if (!audio.getAttribute("src")) return;
     metadataReady = false;
     state.playing = false;
     updatePlaybackUI();
-    toast("Este arquivo não pôde ser reproduzido.");
+    toast("Esta mídia não pôde ser reproduzida.");
   });
 
   document.addEventListener("keydown", handleGlobalKeydown);
@@ -1912,6 +3366,106 @@ function bindEvents() {
     }
   });
 
+  els.streamForm.addEventListener("submit", submitStream);
+
+  els.streamCancel.addEventListener("click", () => {
+    streamProbeController?.abort();
+    els.streamDialog.close();
+  });
+
+  els.streamDialog.addEventListener("close", () => {
+    streamProbeController?.abort();
+    setStreamBusy(false);
+  });
+
+  els.streamDialog.addEventListener("click", (event) => {
+    if (event.target === els.streamDialog) {
+      streamProbeController?.abort();
+      els.streamDialog.close();
+    }
+  });
+
+  els.settingsClose.addEventListener("click", () => {
+    els.settingsDialog.close();
+  });
+
+  els.settingsDialog.addEventListener("click", (event) => {
+    if (event.target === els.settingsDialog) {
+      els.settingsDialog.close();
+    }
+  });
+
+  els.settingResume.addEventListener("change", () => {
+    state.settings.resumePlayback = els.settingResume.checked;
+    saveSettings();
+  });
+
+  els.settingRate.addEventListener("change", () => {
+    const rate = Number(els.settingRate.value);
+    state.settings.defaultRate = RATE_VALUES.has(rate) ? rate : 1;
+    saveSettings();
+  });
+
+  els.settingQuality.addEventListener("change", () => {
+    state.settings.streamQuality = STREAM_QUALITY_VALUES.has(els.settingQuality.value)
+      ? els.settingQuality.value
+      : "auto";
+    saveSettings();
+  });
+
+  els.settingConfirmRemove.addEventListener("change", () => {
+    state.settings.confirmRemoval = els.settingConfirmRemove.checked;
+    saveSettings();
+  });
+
+  els.settingReduceMotion.addEventListener("change", () => {
+    state.settings.reduceMotion = els.settingReduceMotion.checked;
+    saveSettings();
+  });
+
+  els.clearHistoryBtn.addEventListener("click", () => {
+    openConfirm({
+      title: "Limpar histórico?",
+      text: "Todos os pontos de retomada serão removidos. A biblioteca e os arquivos continuam intactos.",
+      confirmLabel: "Limpar",
+      onConfirm: clearPlaybackHistory
+    });
+  });
+
+  els.clearLibraryBtn.addEventListener("click", () => {
+    const total = state.tracks.length;
+    openConfirm({
+      title: "Apagar biblioteca?",
+      text: total
+        ? `As ${total} ${total === 1 ? "mídia salva será removida" : "mídias salvas serão removidas"} deste dispositivo. Essa ação não pode ser desfeita.`
+        : "A biblioteca já está vazia.",
+      confirmLabel: "Apagar tudo",
+      onConfirm: clearLibrary
+    });
+  });
+
+  els.confirmCancel.addEventListener("click", () => {
+    pendingConfirmAction = null;
+    els.confirmDialog.close();
+  });
+
+  els.confirmOk.addEventListener("click", () => {
+    const action = pendingConfirmAction;
+    pendingConfirmAction = null;
+    els.confirmDialog.close();
+    action?.();
+  });
+
+  els.confirmDialog.addEventListener("close", () => {
+    pendingConfirmAction = null;
+  });
+
+  els.confirmDialog.addEventListener("click", (event) => {
+    if (event.target === els.confirmDialog) {
+      els.confirmDialog.close();
+    }
+  });
+
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       saveProgressNow();
@@ -1955,6 +3509,9 @@ async function init() {
   bindEvents();
   setupMediaSession();
   observePlayerHeight();
+  await migrateLegacyStorage();
+  await loadSettings();
+  applySettings();
 
   try {
     const stored = await chrome.storage.local.get(STATE_KEY);
@@ -1967,6 +3524,7 @@ async function init() {
   els.sortSelect.value = state.sort;
   audio.volume = state.volume;
   audio.muted = state.muted;
+  audio.playbackRate = state.settings.defaultRate;
   lastAudibleVolume = state.volume || 0.8;
   updateVolumeUI();
   updateControlStates();

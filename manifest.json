@@ -1,16 +1,17 @@
 {
   "manifest_version": 3,
-  "name": "MusicPlay — Música e Vídeo Offline",
-  "short_name": "MusicPlay",
-  "version": "1.3.0",
-  "description": "Player offline de músicas e vídeos com biblioteca local, busca, retomada de progresso e reprodução 100% no dispositivo.",
+  "name": "AlivePlayer — Música e Vídeo",
+  "short_name": "AlivePlayer",
+  "version": "1.5.0",
+  "description": "Player de músicas, vídeos e streams HLS com biblioteca local, busca, retomada de progresso e reprodução no dispositivo.",
   "minimum_chrome_version": "109",
   "permissions": ["storage", "unlimitedStorage"],
+  "host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Abrir MusicPlay",
+    "default_title": "Abrir AlivePlayer",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",

@@ -31,7 +31,8 @@ const MIME_TYPES = {
 function send(response, status, body, type = "text/plain; charset=utf-8") {
   response.writeHead(status, {
     "Content-Type": type,
-    "Cache-Control": "no-store"
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*"
   });
   response.end(body);
 }
@@ -92,7 +93,8 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, {
       "Content-Type": MIME_TYPES[extension] || "application/octet-stream",
       "Content-Length": stat.size,
-      "Cache-Control": "no-store"
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*"
     });
 
     if (request.method === "HEAD") {
@@ -111,7 +113,7 @@ const server = http.createServer((request, response) => {
 
 server.listen(PORT, HOST, () => {
   const localUrl = `http://localhost:${PORT}`;
-  console.log(`MusicPlay em modo demonstração: ${localUrl}`);
+  console.log(`AlivePlayer em modo demonstração: ${localUrl}`);
 
   const codespace = process.env.CODESPACE_NAME;
   const domain = process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN;

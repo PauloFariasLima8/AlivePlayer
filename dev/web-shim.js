@@ -8,8 +8,28 @@
 (function () {
   "use strict";
 
-  const PREFIX = "musicplay.web.";
+  const PREFIX = "aliveplayer.web.";
+  const LEGACY_PREFIX = "musicplay.web.";
   const storage = window.localStorage;
+
+  function migrateLegacyStorage() {
+    const keys = [];
+    for (let index = 0; index < storage.length; index++) {
+      const fullKey = storage.key(index);
+      if (fullKey?.startsWith(LEGACY_PREFIX)) keys.push(fullKey);
+    }
+
+    for (const fullKey of keys) {
+      const value = storage.getItem(fullKey);
+      const nextKey = PREFIX + fullKey.slice(LEGACY_PREFIX.length);
+      if (value != null && storage.getItem(nextKey) == null) {
+        storage.setItem(nextKey, value);
+      }
+      storage.removeItem(fullKey);
+    }
+  }
+
+  migrateLegacyStorage();
 
   function parse(raw) {
     if (raw == null) return undefined;
@@ -100,5 +120,5 @@
   const chromeApi = globalThis.chrome || (globalThis.chrome = {});
   if (!chromeApi.storage) chromeApi.storage = {};
   if (!chromeApi.storage.local) chromeApi.storage.local = local;
-  globalThis.__MUSICPLAY_WEB_DEMO__ = true;
+  globalThis.__ALIVEPLAYER_WEB_DEMO__ = true;
 })();

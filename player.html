@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MusicPlay — Música e Vídeo</title>
+  <meta name="aliveplayer-version" content="1.5.0">
+  <title>AlivePlayer — Música e Vídeo</title>
   <link rel="stylesheet" href="player.css">
 </head>
 <body>
@@ -18,8 +19,8 @@
           <svg><use href="#i-music"></use></svg>
         </div>
         <div class="brand-text">
-          <h1>MusicPlay</h1>
-          <p><span class="online-dot" aria-hidden="true"></span>100% offline · biblioteca local</p>
+          <h1>AlivePlayer</h1>
+          <p><span class="online-dot" aria-hidden="true"></span>biblioteca local · streaming HLS</p>
         </div>
       </div>
 
@@ -29,13 +30,20 @@
           <span id="importStatusText"></span>
           <button class="status-cancel" id="cancelImport" type="button">Cancelar</button>
         </span>
-        <button class="btn" id="addFolder" type="button">
+        <button class="btn" id="addFolder" type="button" title="Importar pasta" aria-label="Importar pasta">
           <svg class="btn-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
-          Pasta
+          <span class="btn-label">Pasta</span>
         </button>
-        <button class="btn btn-primary" id="addFiles" type="button">
+        <button class="btn" id="addStream" type="button" title="Adicionar link" aria-label="Adicionar link">
+          <svg class="btn-icon" aria-hidden="true"><use href="#i-link"></use></svg>
+          <span class="btn-label">Link</span>
+        </button>
+        <button class="btn btn-primary" id="addFiles" type="button" title="Adicionar arquivos" aria-label="Adicionar arquivos">
           <svg class="btn-icon" aria-hidden="true"><use href="#i-plus"></use></svg>
-          Adicionar arquivos
+          <span class="btn-label">Adicionar arquivos</span>
+        </button>
+        <button class="icon-btn settings-btn" id="settingsBtn" type="button" title="Configurações" aria-label="Configurações" aria-haspopup="dialog">
+          <svg aria-hidden="true"><use href="#i-settings"></use></svg>
         </button>
       </div>
     </header>
@@ -63,6 +71,7 @@
     <main class="library">
       <section class="video-stage" id="videoStage" hidden aria-label="Área de vídeo">
         <video id="audio" playsinline preload="metadata"></video>
+        <span class="live-badge" id="videoLiveBadge" hidden><span class="live-dot" aria-hidden="true"></span>AO VIVO</span>
         <div class="video-tools">
           <button class="video-tool" id="videoPipBtn" type="button" title="Picture-in-picture" aria-label="Picture-in-picture" hidden>
             <svg aria-hidden="true"><use href="#i-pip"></use></svg>
@@ -75,15 +84,15 @@
 
       <div class="library-head">
         <h2>Biblioteca <span class="count-pill" id="libraryCount">0 mídias</span></h2>
-        <p class="library-hint">Suas músicas e vídeos ficam salvos apenas neste dispositivo</p>
+        <p class="library-hint">Arquivos locais e streams HLS, em um só lugar</p>
       </div>
 
       <div class="empty-state" id="emptyState">
         <div class="empty-icon" aria-hidden="true">
           <svg><use href="#i-music"></use></svg>
         </div>
-        <h2>Músicas e vídeos, offline</h2>
-        <p>Adicione seus arquivos de áudio ou vídeo ou solte-os aqui. Tudo fica salvo localmente e o progresso de cada item é retomado automaticamente.</p>
+        <h2>Toda a sua mídia, em um só lugar</h2>
+        <p>Adicione arquivos de áudio e vídeo ou cole um link direto ou HLS. A biblioteca e o progresso ficam neste dispositivo.</p>
         <div class="empty-actions">
           <button class="btn btn-primary" id="emptyAddFiles" type="button">
             <svg class="btn-icon" aria-hidden="true"><use href="#i-plus"></use></svg>
@@ -93,8 +102,12 @@
             <svg class="btn-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
             Importar pasta
           </button>
+          <button class="btn" id="emptyAddStream" type="button">
+            <svg class="btn-icon" aria-hidden="true"><use href="#i-link"></use></svg>
+            Adicionar link
+          </button>
         </div>
-        <p class="empty-formats">MP3 · M4A · AAC · WAV · OGG · OPUS · FLAC · MP4 · M4V · WEBM · OGV</p>
+        <p class="empty-formats">MP3 · M4A · AAC · WAV · OGG · OPUS · FLAC · MP4 · M4V · WEBM · OGV · HLS</p>
       </div>
 
       <div class="library-body" id="libraryBody" hidden>
@@ -145,6 +158,9 @@
             <svg aria-hidden="true"><use href="#i-repeat"></use></svg>
             <span class="repeat-one" aria-hidden="true">1</span>
           </button>
+          <button class="icon-btn" id="lyricsBtn" type="button" title="Ver letra (L)" aria-label="Ver letra" aria-haspopup="dialog" disabled>
+            <svg aria-hidden="true"><use href="#i-lyrics"></use></svg>
+          </button>
         </div>
 
         <div class="timeline">
@@ -171,7 +187,7 @@
         <svg><use href="#i-plus"></use></svg>
       </div>
       <h2>Solte suas músicas e vídeos aqui</h2>
-      <p>Os arquivos serão adicionados à sua biblioteca offline</p>
+      <p>Os arquivos serão adicionados à sua biblioteca</p>
     </div>
   </div>
 
@@ -184,8 +200,181 @@
     </div>
   </dialog>
 
-  <input type="file" id="fileInput" accept="audio/*,video/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.flac,.weba,.webm,.mp4,.m4v,.ogv" multiple hidden>
-  <input type="file" id="folderInput" accept="audio/*,video/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.flac,.weba,.webm,.mp4,.m4v,.ogv" webkitdirectory multiple hidden>
+  <dialog id="streamDialog" aria-labelledby="streamTitle">
+    <h2 id="streamTitle">Adicionar link</h2>
+    <p>Cole um link direto de vídeo ou áudio (MP4, WebM, MP3…) ou uma playlist HLS (<code>.m3u8</code>). Serviços com DRM, como YouTube e Netflix, não são suportados.</p>
+    <form id="streamForm" novalidate>
+      <label class="field-label" for="streamUrl">URL do stream</label>
+      <input class="text-input" id="streamUrl" type="url" inputmode="url" placeholder="https://exemplo.com/video.m3u8" autocomplete="off" spellcheck="false" required>
+      <label class="field-label" for="streamTitleInput">Título <span class="optional">(opcional)</span></label>
+      <input class="text-input" id="streamTitleInput" type="text" placeholder="Nome exibido na biblioteca" autocomplete="off" maxlength="160">
+      <p class="field-error" id="streamError" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn" id="streamCancel" type="button">Cancelar</button>
+        <button class="btn btn-primary" id="streamSubmit" type="submit">Adicionar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+    <div class="settings-head">
+      <h2 id="settingsTitle">Configurações</h2>
+      <button class="icon-btn small" id="settingsClose" type="button" aria-label="Fechar configurações">
+        <svg aria-hidden="true"><use href="#i-x"></use></svg>
+      </button>
+    </div>
+    <div class="settings-body">
+      <section class="settings-section">
+        <h3>Reprodução</h3>
+        <label class="setting-row" for="settingResume">
+          <span>
+            <strong>Retomar de onde parou</strong>
+            <small>Ao abrir uma mídia, continua do último ponto salvo.</small>
+          </span>
+          <input class="switch" id="settingResume" type="checkbox">
+        </label>
+        <label class="setting-row" for="settingRate">
+          <span>
+            <strong>Velocidade padrão</strong>
+            <small>Aplicada ao iniciar qualquer mídia.</small>
+          </span>
+          <select id="settingRate">
+            <option value="0.5">0,5×</option>
+            <option value="0.75">0,75×</option>
+            <option value="1">1×</option>
+            <option value="1.25">1,25×</option>
+            <option value="1.5">1,5×</option>
+            <option value="1.75">1,75×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+        <label class="setting-row" for="settingQuality">
+          <span>
+            <strong>Qualidade máxima em HLS</strong>
+            <small>Limita a resolução de streams adaptativos.</small>
+          </span>
+          <select id="settingQuality">
+            <option value="auto">Automática</option>
+            <option value="1080">1080p</option>
+            <option value="720">720p</option>
+            <option value="480">480p</option>
+            <option value="360">360p</option>
+          </select>
+        </label>
+        <label class="setting-row" for="settingConfirmRemove">
+          <span>
+            <strong>Confirmar remoção</strong>
+            <small>Pede confirmação antes de excluir uma mídia.</small>
+          </span>
+          <input class="switch" id="settingConfirmRemove" type="checkbox">
+        </label>
+        <label class="setting-row" for="settingReduceMotion">
+          <span>
+            <strong>Reduzir animações</strong>
+            <small>Diminui transições e movimentos da interface.</small>
+          </span>
+          <input class="switch" id="settingReduceMotion" type="checkbox">
+        </label>
+      </section>
+
+      <section class="settings-section">
+        <h3>Dados</h3>
+        <div class="setting-row">
+          <span>
+            <strong>Histórico de reprodução</strong>
+            <small id="settingsProgressInfo">Remove os pontos salvos de todas as mídias.</small>
+          </span>
+          <button class="btn btn-small" id="clearHistoryBtn" type="button">Limpar</button>
+        </div>
+        <div class="setting-row">
+          <span>
+            <strong>Biblioteca</strong>
+            <small id="settingsLibraryInfo">Remove todas as mídias salvas.</small>
+          </span>
+          <button class="btn btn-danger btn-small" id="clearLibraryBtn" type="button">Apagar tudo</button>
+        </div>
+      </section>
+
+      <section class="settings-section settings-about">
+        <h3>Sobre</h3>
+        <p>AlivePlayer · player de áudio, vídeo e streaming<br><span id="settingsVersion"></span></p>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle">Confirmar?</h2>
+    <p id="confirmText"></p>
+    <div class="dialog-actions">
+      <button class="btn" id="confirmCancel" type="button">Cancelar</button>
+      <button class="btn btn-danger" id="confirmOk" type="button">Confirmar</button>
+    </div>
+  </dialog>
+
+  <dialog class="lyrics-dialog" id="lyricsDialog" aria-labelledby="lyricsTitle" data-style="karaoke" data-synced="false">
+    <div class="lyrics-shell">
+      <header class="lyrics-head">
+        <div class="lyrics-heading">
+          <span class="lyrics-kicker">Letra</span>
+          <div class="lyrics-styles" id="lyricsStyles" role="group" aria-label="Estilo de visualização da letra">
+            <button class="lyrics-style" type="button" data-style="clean" aria-pressed="false">Limpa</button>
+            <button class="lyrics-style" type="button" data-style="karaoke" aria-pressed="true">Karaokê</button>
+            <button class="lyrics-style" type="button" data-style="stage" aria-pressed="false">Palco</button>
+          </div>
+        </div>
+        <div class="lyrics-head-actions">
+          <button class="btn btn-small" id="lyricsEditBtn" type="button" disabled>Editar letra</button>
+          <button class="icon-btn small" id="lyricsCloseBtn" type="button" aria-label="Fechar letra">
+            <svg aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="lyrics-hero">
+        <div class="lyrics-cover" id="lyricsCover" aria-hidden="true">
+          <svg><use href="#i-music"></use></svg>
+        </div>
+        <div class="lyrics-meta">
+          <h2 id="lyricsTitle">Nenhuma mídia</h2>
+          <p id="lyricsArtist">Selecione uma música para ver a letra</p>
+          <span class="lyrics-status" id="lyricsStatus">Sem letra</span>
+        </div>
+      </div>
+
+      <div class="lyrics-scroll" id="lyricsScroll" tabindex="0" aria-label="Letra da música"></div>
+
+      <div class="lyrics-empty" id="lyricsEmpty">
+        <div class="lyrics-empty-icon" aria-hidden="true">
+          <svg><use href="#i-lyrics"></use></svg>
+        </div>
+        <h3 id="lyricsEmptyTitle">Sem letra para esta música</h3>
+        <p id="lyricsEmptyText">Adicione um arquivo .lrc sincronizado ou cole o texto para acompanhar a reprodução.</p>
+        <button class="btn btn-primary" id="lyricsAddBtn" type="button">Adicionar letra</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="lyrics-editor-dialog" id="lyricsEditorDialog" aria-labelledby="lyricsEditorTitle">
+    <h2 id="lyricsEditorTitle">Editar letra</h2>
+    <p class="lyrics-editor-hint">Cole a letra ou importe um arquivo <code>.lrc</code>. Com timestamps, as linhas acompanham a reprodução e podem ser clicadas.</p>
+    <div class="lyrics-editor-toolbar">
+      <button class="btn btn-small" id="lyricsImportBtn" type="button">
+        <svg class="btn-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
+        Importar .lrc
+      </button>
+      <button class="btn btn-small" id="lyricsClearBtn" type="button">Limpar texto</button>
+      <span class="lyrics-editor-file" id="lyricsEditorFile" hidden></span>
+    </div>
+    <textarea class="lyrics-textarea" id="lyricsTextarea" maxlength="200000" spellcheck="false" placeholder="[00:12.00] Primeira linha&#10;[00:16.50] Segunda linha"></textarea>
+    <div class="dialog-actions">
+      <button class="btn" id="lyricsEditorCancel" type="button">Cancelar</button>
+      <button class="btn btn-primary" id="lyricsEditorSave" type="button">Salvar letra</button>
+    </div>
+    <input type="file" id="lyricsFileInput" accept=".lrc,.txt,text/plain" hidden>
+  </dialog>
+
+  <input type="file" id="fileInput" accept="audio/*,video/*,image/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.flac,.weba,.webm,.mp4,.m4v,.ogv,.lrc,.txt,.jpg,.jpeg,.png,.webp,.gif" multiple hidden>
+  <input type="file" id="folderInput" accept="audio/*,video/*,image/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.flac,.weba,.webm,.mp4,.m4v,.ogv,.lrc,.txt,.jpg,.jpeg,.png,.webp,.gif" webkitdirectory multiple hidden>
 
   <svg class="svg-sprite" aria-hidden="true" focusable="false" width="0" height="0">
     <defs>
@@ -199,6 +388,14 @@
       </symbol>
       <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+      </symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
       </symbol>
       <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="11" cy="11" r="7"/>
@@ -271,10 +468,16 @@
         <rect x="3" y="5" width="18" height="14" rx="2"/>
         <rect x="12.5" y="11.5" width="6.5" height="5" rx="1"/>
       </symbol>
+      <symbol id="i-lyrics" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/>
+        <path d="M7 9h10"/>
+        <path d="M7 13h6"/>
+      </symbol>
     </defs>
   </svg>
 
   <script src="metadata.js"></script>
+  <script src="lyrics.js"></script>
   <script src="player.js"></script>
 </body>
 </html>
