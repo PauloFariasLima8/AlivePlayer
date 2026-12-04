@@ -34,6 +34,10 @@
           <svg class="btn-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
           <span class="btn-label">Pasta</span>
         </button>
+        <button class="btn" id="foldersBtn" type="button" title="Pastas vinculadas" aria-label="Pastas vinculadas" aria-haspopup="dialog">
+          <svg class="btn-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
+          <span class="btn-label">Vincular pasta</span>
+        </button>
         <button class="btn" id="addStream" type="button" title="Adicionar link" aria-label="Adicionar link">
           <svg class="btn-icon" aria-hidden="true"><use href="#i-link"></use></svg>
           <span class="btn-label">Link</span>
@@ -101,6 +105,10 @@
           <button class="btn" id="emptyAddFolder" type="button">
             <svg class="btn-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
             Importar pasta
+          </button>
+          <button class="btn" id="emptyFoldersBtn" type="button" aria-haspopup="dialog">
+            <svg class="btn-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
+            Vincular pasta
           </button>
           <button class="btn" id="emptyAddStream" type="button">
             <svg class="btn-icon" aria-hidden="true"><use href="#i-link"></use></svg>
@@ -299,6 +307,29 @@
         <h3>Sobre</h3>
         <p>AlivePlayer · player de áudio, vídeo e streaming<br><span id="settingsVersion"></span></p>
       </section>
+    </div>
+  </dialog>
+
+  <dialog class="settings-dialog folders-dialog" id="foldersDialog" aria-labelledby="foldersTitle">
+    <header class="settings-head">
+      <h2 id="foldersTitle">Pastas vinculadas</h2>
+      <button class="icon-btn small" id="foldersClose" type="button" aria-label="Fechar pastas vinculadas">
+        <svg aria-hidden="true"><use href="#i-x"></use></svg>
+      </button>
+    </header>
+    <div class="settings-body">
+      <p class="folders-hint">O AlivePlayer guarda acesso às pastas neste dispositivo e lê os arquivos de lá, sem copiá-los para a biblioteca. O Chrome pode pedir autorização novamente.</p>
+      <section class="settings-section">
+        <h3>Suas pastas</h3>
+        <p class="folders-empty" id="linkedFoldersEmpty">Nenhuma pasta vinculada.</p>
+        <div class="linked-folders-list" id="linkedFoldersList"></div>
+      </section>
+      <div class="dialog-actions folders-actions">
+        <button class="btn btn-primary" id="foldersLink" type="button">
+          <svg class="btn-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
+          Vincular pasta
+        </button>
+      </div>
     </div>
   </dialog>
 

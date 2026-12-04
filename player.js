@@ -1,7 +1,8 @@
 const DB_NAME = "aliveplayer";
 const LEGACY_DB_NAME = "musicplay";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE = "tracks";
+const FOLDER_STORE = "folders";
 const STORAGE_PREFIX = "ap:";
 const LEGACY_STORAGE_PREFIX = "mp:";
 const STATE_KEY = `${STORAGE_PREFIX}state`;
@@ -40,10 +41,12 @@ const $ = (id) => document.getElementById(id);
 const els = {
   addFiles: $("addFiles"),
   addFolder: $("addFolder"),
+  foldersBtn: $("foldersBtn"),
   addStream: $("addStream"),
   settingsBtn: $("settingsBtn"),
   emptyAddFiles: $("emptyAddFiles"),
   emptyAddFolder: $("emptyAddFolder"),
+  emptyFoldersBtn: $("emptyFoldersBtn"),
   emptyAddStream: $("emptyAddStream"),
   fileInput: $("fileInput"),
   folderInput: $("folderInput"),
@@ -132,7 +135,12 @@ const els = {
   lyricsClearBtn: $("lyricsClearBtn"),
   lyricsEditorCancel: $("lyricsEditorCancel"),
   lyricsEditorSave: $("lyricsEditorSave"),
-  lyricsFileInput: $("lyricsFileInput")
+  lyricsFileInput: $("lyricsFileInput"),
+  foldersDialog: $("foldersDialog"),
+  foldersClose: $("foldersClose"),
+  foldersLink: $("foldersLink"),
+  linkedFoldersEmpty: $("linkedFoldersEmpty"),
+  linkedFoldersList: $("linkedFoldersList")
 };
 
 const audio = els.audio;
@@ -166,6 +174,7 @@ let dragDepth = 0;
 let pendingRemoval = null;
 let dbPromise = null;
 let importController = null;
+let folderScanInProgress = false;
 let shuffleBag = [];
 let shuffleHistory = [];
 let hlsInstance = null;
@@ -189,6 +198,9 @@ function openNamedDatabase(name) {
       if (!database.objectStoreNames.contains(STORE)) {
         const store = database.createObjectStore(STORE, { keyPath: "id" });
         store.createIndex("addedAt", "addedAt");
+      }
+      if (!database.objectStoreNames.contains(FOLDER_STORE)) {
+        database.createObjectStore(FOLDER_STORE, { keyPath: "id" });
       }
     };
 
@@ -384,6 +396,61 @@ async function deleteTrack(id) {
   });
 }
 
+async function getAllFolders() {
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(FOLDER_STORE, "readonly");
+    const request = transaction.objectStore(FOLDER_STORE).getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error);
+    transaction.onabort = () => reject(transaction.error || new Error("Leitura de pastas cancelada."));
+  });
+}
+
+async function putFolder(folder) {
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(FOLDER_STORE, "readwrite");
+    transaction.objectStore(FOLDER_STORE).put(folder);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error || new Error("Gravação de pasta cancelada."));
+  });
+}
+
+async function deleteFolder(id) {
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction([STORE, FOLDER_STORE], "readwrite");
+    transaction.objectStore(FOLDER_STORE).delete(id);
+    const request = transaction.objectStore(STORE).openCursor();
+
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      if (cursor.value.linkedFolderId === id) cursor.delete();
+      cursor.continue();
+    };
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error || new Error("Desvinculação cancelada."));
+  });
+}
+
+function getRelativePath(file) {
+  return String(file?.alivePlayerRelativePath || file?.webkitRelativePath || file?.name || "")
+    .replace(/\\/g, "/");
+}
+
+function pathParts(file) {
+  const path = getRelativePath(file);
+  const slash = path.lastIndexOf("/");
+  const directory = slash >= 0 ? path.slice(0, slash) : "";
+  const name = slash >= 0 ? path.slice(slash + 1) : path;
+  const stem = name.replace(/\.[^./]+$/, "");
+  return { directory, name, stem };
+}
+
 function detectMediaKind(type, fileName) {
   const mime = String(type || "").toLowerCase();
   if (mime.startsWith("video/")) return "video";
@@ -406,15 +473,6 @@ function isLyricsSidecar(file) {
 function isImageSidecar(file) {
   const type = (file?.type || "").toLowerCase();
   return type.startsWith("image/") || Boolean(file && IMAGE_EXTENSIONS.test(file.name || ""));
-}
-
-function pathParts(file) {
-  const path = String(file?.webkitRelativePath || file?.name || "").replace(/\\/g, "/");
-  const slash = path.lastIndexOf("/");
-  const directory = slash >= 0 ? path.slice(0, slash) : "";
-  const name = slash >= 0 ? path.slice(slash + 1) : path;
-  const stem = name.replace(/\.[^./]+$/, "");
-  return { directory, name, stem };
 }
 
 function buildSidecarIndex(files) {
@@ -462,6 +520,19 @@ function findCoverSidecar(file, index) {
   }
 
   return null;
+}
+
+function getSidecarSignature(file, index) {
+  return [
+    findCoverSidecar(file, index),
+    findLyricsSidecar(file, index)
+  ]
+    .map((sidecar) =>
+      sidecar
+        ? `${getRelativePath(sidecar)}:${sidecar.size}:${sidecar.lastModified}`
+        : ""
+    )
+    .join("|");
 }
 
 function imageMimeFromName(name) {
@@ -2329,6 +2400,21 @@ async function loadTrack(track, { autoplay = false, announceResume: shouldAnnoun
     audioUrl = URL.createObjectURL(track.blob);
     audio.src = audioUrl;
     audio.load();
+  } else if (track.fileHandle) {
+    try {
+      const file = await track.fileHandle.getFile();
+      if (token !== loadToken) return;
+      audioUrl = URL.createObjectURL(file);
+      audio.src = audioUrl;
+      audio.load();
+    } catch {
+      toast("Não foi possível acessar o arquivo. Abra Pastas vinculadas e atualize a pasta para autorizar o acesso.");
+      updateNowPlaying();
+      updatePlaybackUI();
+      updateControlStates();
+      updateTimeline();
+      return;
+    }
   } else {
     toast("Esta mídia não tem uma fonte reproduzível.");
     updateNowPlaying();
@@ -2572,11 +2658,209 @@ function toast(message, { duration = 3400 } = {}) {
   }
 }
 
+async function collectFolderFiles(directoryHandle, prefix = "", files = [], fileHandles = new Map()) {
+  for await (const [name, handle] of directoryHandle.entries()) {
+    const relativePath = prefix ? `${prefix}/${name}` : name;
+    if (handle.kind === "directory") {
+      await collectFolderFiles(handle, relativePath, files, fileHandles);
+      continue;
+    }
+
+    if (handle.kind !== "file") continue;
+    const file = await handle.getFile();
+    Object.defineProperty(file, "alivePlayerRelativePath", { value: relativePath });
+    files.push(file);
+    fileHandles.set(relativePath, handle);
+  }
+  return { files, fileHandles };
+}
+
+async function getFolderPermission(folder, request = false) {
+  let permission = await folder.handle.queryPermission({ mode: "read" });
+  if (permission !== "granted" && request) {
+    permission = await folder.handle.requestPermission({ mode: "read" });
+  }
+  return permission;
+}
+
+async function refreshLinkedFolder(folder, { requestPermission = true } = {}) {
+  if (state.importing || folderScanInProgress) {
+    toast("Aguarde a importação atual terminar.");
+    return;
+  }
+
+  folderScanInProgress = true;
+  try {
+    const permission = await getFolderPermission(folder, requestPermission);
+    if (permission !== "granted") {
+      toast("O acesso foi negado. Autorize a pasta para atualizá-la.");
+      return;
+    }
+
+    const { files, fileHandles } = await collectFolderFiles(folder.handle);
+    await importFiles(files, { folder, fileHandles });
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    toast("Não foi possível ler esta pasta. Verifique se ela ainda está disponível.");
+  } finally {
+    folderScanInProgress = false;
+    await renderLinkedFolders();
+  }
+}
+
+async function linkFolder() {
+  if (state.importing || folderScanInProgress) {
+    toast("Aguarde a importação atual terminar.");
+    return;
+  }
+
+  if (typeof window.showDirectoryPicker !== "function") {
+    toast("A seleção de pastas vinculadas não é compatível com este navegador.");
+    return;
+  }
+
+  try {
+    const handle = await window.showDirectoryPicker({ mode: "read" });
+    const folders = await getAllFolders();
+    let folder = null;
+    for (const existing of folders) {
+      if (await existing.handle.isSameEntry(handle)) {
+        folder = { ...existing, handle, name: handle.name, updatedAt: Date.now() };
+        break;
+      }
+    }
+
+    if (!folder) {
+      folder = {
+        id: crypto.randomUUID(),
+        name: handle.name,
+        handle,
+        addedAt: Date.now(),
+        updatedAt: Date.now()
+      };
+    }
+
+    await putFolder(folder);
+    await renderLinkedFolders();
+    await refreshLinkedFolder(folder, { requestPermission: false });
+  } catch (error) {
+    if (error?.name !== "AbortError") {
+      toast("Não foi possível vincular esta pasta.");
+    }
+  }
+}
+
+async function renderLinkedFolders() {
+  let folders;
+  try {
+    folders = await getAllFolders();
+  } catch {
+    toast("Não foi possível carregar as pastas vinculadas.");
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  for (const folder of folders) {
+    const row = document.createElement("div");
+    row.className = "folder-link-row";
+
+    const info = document.createElement("div");
+    info.className = "folder-link-info";
+
+    const name = document.createElement("strong");
+    name.textContent = folder.name;
+
+    const status = document.createElement("small");
+    const count = state.tracks.filter((track) => track.linkedFolderId === folder.id).length;
+    try {
+      const permission = await getFolderPermission(folder);
+      status.textContent = permission === "granted"
+        ? `${count} ${count === 1 ? "mídia" : "mídias"} · acesso permitido`
+        : `${count} ${count === 1 ? "mídia" : "mídias"} · autorização necessária`;
+    } catch {
+      status.textContent = `${count} ${count === 1 ? "mídia" : "mídias"} · pasta indisponível`;
+    }
+
+    info.append(name, status);
+
+    const actions = document.createElement("div");
+    actions.className = "folder-link-actions";
+
+    const refresh = document.createElement("button");
+    refresh.className = "btn btn-small";
+    refresh.type = "button";
+    refresh.textContent = "Atualizar";
+    refresh.addEventListener("click", () => refreshLinkedFolder(folder));
+
+    const unlink = document.createElement("button");
+    unlink.className = "btn btn-danger btn-small";
+    unlink.type = "button";
+    unlink.textContent = "Desvincular";
+    unlink.addEventListener("click", () => {
+      openConfirm({
+        title: "Desvincular pasta?",
+        text: `“${folder.name}” e suas mídias vinculadas serão removidas da biblioteca. Os arquivos originais não serão apagados.`,
+        confirmLabel: "Desvincular",
+        onConfirm: () => unlinkFolder(folder)
+      });
+    });
+
+    actions.append(refresh, unlink);
+    row.append(info, actions);
+    fragment.append(row);
+  }
+  els.linkedFoldersEmpty.hidden = folders.length > 0;
+  els.linkedFoldersList.replaceChildren(fragment);
+}
+
+function stopCurrentTrack(id) {
+  if (id !== state.currentId) return false;
+  loadToken++;
+  discardProgressFor = id;
+  audio.pause();
+  metadataReady = false;
+  state.currentId = null;
+  state.playing = false;
+  pendingResume = 0;
+  destroyMediaSource();
+  discardProgressFor = null;
+  updateNowPlaying();
+  updatePlaybackUI();
+  updateTimeline();
+  return true;
+}
+
+async function unlinkFolder(folder) {
+  const linkedTracks = state.tracks.filter((track) => track.linkedFolderId === folder.id);
+  const currentWasLinked = linkedTracks.some((track) => track.id === state.currentId);
+  if (currentWasLinked) stopCurrentTrack(state.currentId);
+
+  try {
+    await deleteFolder(folder.id);
+    for (const track of linkedTracks) {
+      await clearProgress(track.id);
+      releaseTrackArtwork(track.id);
+    }
+    state.tracks = await getAllTracks();
+    saveState();
+    renderLibrary();
+    updateNowPlaying();
+    updateSettingsInfo();
+    await renderLinkedFolders();
+    toast("Pasta desvinculada. Os arquivos originais foram mantidos.");
+  } catch {
+    toast("Não foi possível desvincular esta pasta.");
+  }
+}
+
 function setImportingUI(importing, total = 0) {
   els.addFiles.disabled = importing;
   els.addFolder.disabled = importing;
+  els.foldersBtn.disabled = importing;
   els.emptyAddFiles.disabled = importing;
   els.emptyAddFolder.disabled = importing;
+  els.emptyFoldersBtn.disabled = importing;
+  els.foldersLink.disabled = importing;
   els.importStatus.hidden = !importing;
   els.cancelImport.disabled = false;
   els.cancelImport.textContent = "Cancelar";
@@ -2601,8 +2885,8 @@ function cancelImport() {
   els.importStatusText.textContent = "Cancelando importação…";
 }
 
-async function importFiles(fileList) {
-  if (state.importing) {
+async function importFiles(fileList, { folder = null, fileHandles = new Map() } = {}) {
+  if (state.importing || (folderScanInProgress && !folder)) {
     toast("A importação atual ainda está em andamento.");
     return;
   }
@@ -2610,6 +2894,24 @@ async function importFiles(fileList) {
   const allFiles = Array.from(fileList || []);
   const files = allFiles.filter(isMediaFile);
   if (!files.length) {
+    if (folder) {
+      try {
+        const linked = state.tracks.filter((track) => track.linkedFolderId === folder.id);
+        for (const track of linked) {
+          if (stopCurrentTrack(track.id)) saveState();
+          await deleteTrack(track.id);
+          await clearProgress(track.id);
+          releaseTrackArtwork(track.id);
+        }
+        state.tracks = await getAllTracks();
+        renderLibrary();
+        toast("Nenhuma mídia compatível encontrada; a pasta vinculada foi atualizada.");
+      } catch {
+        toast("Não foi possível atualizar a biblioteca desta pasta.");
+      }
+      return;
+    }
+
     toast("Nenhum arquivo de áudio ou vídeo compatível foi encontrado.");
     return;
   }
@@ -2623,13 +2925,22 @@ async function importFiles(fileList) {
   let added = 0;
   let duplicates = 0;
   let failed = 0;
+  let updated = 0;
   let importError = false;
   let cancelled = false;
+  const encounteredFolderPaths = new Set();
 
   try {
     const existing = await getAllTracks();
     const seen = new Set();
     const legacySeen = new Set();
+    const linkedByPath = new Map(
+      folder
+        ? existing
+            .filter((track) => track.linkedFolderId === folder.id)
+            .map((track) => [track.relativePath, track])
+        : []
+    );
 
     for (const track of existing) {
       if (track.fingerprint) seen.add(track.fingerprint);
@@ -2652,6 +2963,28 @@ async function importFiles(fileList) {
 
       const file = files[index];
       updateImportProgress(index + 1, files.length);
+      const relativePath = folder ? getRelativePath(file) : "";
+      const linkedTrack = folder ? linkedByPath.get(relativePath) : null;
+      const sidecarSignature = folder ? getSidecarSignature(file, sidecars) : "";
+      if (folder) encounteredFolderPaths.add(relativePath);
+
+      if (
+        folder &&
+        linkedTrack &&
+        linkedTrack.size === file.size &&
+        linkedTrack.lastModified === file.lastModified &&
+        linkedTrack.sidecarSignature === sidecarSignature
+      ) {
+        linkedTrack.fileHandle = fileHandles.get(relativePath);
+        try {
+          await putTrack(linkedTrack);
+          duplicates++;
+        } catch {
+          failed++;
+        }
+        continue;
+      }
+
       const legacy = legacyFingerprint(file.name, file.size);
 
       let inspection = { fingerprint: legacy, metadata: null };
@@ -2671,7 +3004,7 @@ async function importFiles(fileList) {
 
       const fingerprint = inspection.fingerprint || legacy;
       const fallbackToLegacy = fingerprint === legacy;
-      if (seen.has(fingerprint) || legacySeen.has(legacy)) {
+      if (!folder && (seen.has(fingerprint) || legacySeen.has(legacy))) {
         duplicates++;
         continue;
       }
@@ -2720,20 +3053,28 @@ async function importFiles(fileList) {
       }
 
       const track = {
-        id: crypto.randomUUID(),
+        id: linkedTrack?.id || crypto.randomUUID(),
         title: metadata.title || parsed.title,
         artist: metadata.artist || parsed.artist,
         album: metadata.album || "",
         fileName: file.name,
-        fingerprint,
+        fingerprint: folder ? `folder:${folder.id}:${relativePath}` : fingerprint,
         duration: media.duration,
         size: file.size,
         lastModified: Number.isFinite(file.lastModified) ? file.lastModified : 0,
         type: file.type || "",
         kind,
-        blob: file,
         addedAt: base + (files.length - index)
       };
+
+      if (folder) {
+        track.linkedFolderId = folder.id;
+        track.relativePath = relativePath;
+        track.sidecarSignature = sidecarSignature;
+        track.fileHandle = fileHandles.get(relativePath);
+      } else {
+        track.blob = file;
+      }
 
       if (artwork) track.artwork = artwork;
       if (lyrics) {
@@ -2743,18 +3084,33 @@ async function importFiles(fileList) {
 
       try {
         await putTrack(track);
-        seen.add(fingerprint);
-        if (fallbackToLegacy) {
-          seen.add(legacy);
-          legacySeen.add(legacy);
+        if (folder) {
+          if (linkedTrack) updated++;
+          else added++;
+        } else {
+          seen.add(fingerprint);
+          if (fallbackToLegacy) {
+            seen.add(legacy);
+            legacySeen.add(legacy);
+          }
+          added++;
         }
-        added++;
       } catch {
         failed++;
       }
 
       if (index % 8 === 0) {
         await new Promise((resolve) => window.setTimeout(resolve, 0));
+      }
+    }
+
+    if (folder && !cancelled) {
+      for (const track of linkedByPath.values()) {
+        if (encounteredFolderPaths.has(track.relativePath)) continue;
+        if (stopCurrentTrack(track.id)) saveState();
+        await deleteTrack(track.id);
+        await clearProgress(track.id);
+        releaseTrackArtwork(track.id);
       }
     }
 
@@ -2777,9 +3133,16 @@ async function importFiles(fileList) {
   if (importError) return;
 
   const parts = [];
-  if (cancelled) parts.push("Importação cancelada");
+  if (cancelled) parts.push(folder ? "Atualização cancelada" : "Importação cancelada");
   if (added) parts.push(`${added} ${added === 1 ? "mídia adicionada" : "mídias adicionadas"}`);
-  if (duplicates) parts.push(`${duplicates} já ${duplicates === 1 ? "estava" : "estavam"} na biblioteca`);
+  if (updated) parts.push(`${updated} ${updated === 1 ? "mídia atualizada" : "mídias atualizadas"}`);
+  if (duplicates) {
+    parts.push(
+      folder
+        ? `${duplicates} ${duplicates === 1 ? "mídia já estava atualizada" : "mídias já estavam atualizadas"}`
+        : `${duplicates} já ${duplicates === 1 ? "estava" : "estavam"} na biblioteca`
+    );
+  }
   if (failed) parts.push(`${failed} ${failed === 1 ? "não suportado" : "não suportados"}`);
 
   toast(parts.length ? parts.join(" · ") : "Nada foi importado.", { duration: 4600 });
@@ -2793,7 +3156,9 @@ function openRemoveDialog(track) {
     return;
   }
 
-  els.removeDialogText.textContent = `“${track.title}” será removido da sua biblioteca. Essa ação não pode ser desfeita.`;
+  els.removeDialogText.textContent = track.linkedFolderId
+    ? `“${track.title}” será removido da biblioteca, mas voltará quando a pasta vinculada for atualizada. Desvincule a pasta para remover todos os itens dela.`
+    : `“${track.title}” será removido da sua biblioteca. Essa ação não pode ser desfeita.`;
 
   if (typeof els.removeDialog.showModal === "function") {
     els.removeDialog.showModal();
@@ -2834,12 +3199,17 @@ async function removeTrack(id) {
   saveState();
   renderLibrary();
   updateNowPlaying();
-  toast("Item removido da biblioteca.");
+  toast(
+    track.linkedFolderId
+      ? "Item removido da biblioteca até a próxima atualização da pasta."
+      : "Item removido da biblioteca."
+  );
 }
 
 function handleGlobalKeydown(event) {
   if (
     els.removeDialog.open ||
+    els.foldersDialog.open ||
     els.streamDialog.open ||
     els.settingsDialog.open ||
     els.confirmDialog.open ||
@@ -3087,8 +3457,9 @@ async function clearLibrary() {
   try {
     const database = await openDatabase();
     await new Promise((resolve, reject) => {
-      const transaction = database.transaction(STORE, "readwrite");
+      const transaction = database.transaction([STORE, FOLDER_STORE], "readwrite");
       transaction.objectStore(STORE).clear();
+      transaction.objectStore(FOLDER_STORE).clear();
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
       transaction.onabort = () => reject(transaction.error || new Error("Limpeza cancelada."));
@@ -3114,6 +3485,7 @@ async function clearLibrary() {
   els.clearSearch.hidden = true;
   persistState();
   renderLibrary();
+  await renderLinkedFolders();
   updateNowPlaying();
   updateTimeline();
   updateControlStates();
@@ -3124,11 +3496,26 @@ async function clearLibrary() {
 function bindEvents() {
   const openFiles = () => els.fileInput.click();
   const openFolder = () => els.folderInput.click();
+  const openFolders = () => {
+    renderLinkedFolders();
+    if (typeof els.foldersDialog.showModal === "function") {
+      els.foldersDialog.showModal();
+    } else {
+      els.foldersDialog.setAttribute("open", "");
+    }
+  };
 
   els.addFiles.addEventListener("click", openFiles);
   els.emptyAddFiles.addEventListener("click", openFiles);
   els.addFolder.addEventListener("click", openFolder);
   els.emptyAddFolder.addEventListener("click", openFolder);
+  els.foldersBtn.addEventListener("click", openFolders);
+  els.emptyFoldersBtn.addEventListener("click", openFolders);
+  els.foldersClose.addEventListener("click", () => els.foldersDialog.close());
+  els.foldersLink.addEventListener("click", linkFolder);
+  els.foldersDialog.addEventListener("click", (event) => {
+    if (event.target === els.foldersDialog) els.foldersDialog.close();
+  });
   els.addStream.addEventListener("click", openStreamDialog);
   els.emptyAddStream.addEventListener("click", openStreamDialog);
   els.settingsBtn.addEventListener("click", openSettingsDialog);

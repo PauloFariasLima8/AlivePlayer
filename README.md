@@ -7,6 +7,7 @@ A biblioteca, os arquivos e o progresso ficam no dispositivo. Nenhum dado é env
 ## Recursos
 
 - Importação de arquivos ou pastas inteiras, inclusive por arrastar e soltar.
+- Pastas vinculadas: mantém referências aos arquivos no local original e permite atualizar a biblioteca sem copiá-los.
 - Reprodução de áudio e vídeo em MP3, M4A, AAC, WAV, OGG, Opus, FLAC, WebM, WebA, MP4, M4V e OGV, conforme o suporte de codecs do Chrome.
 - Links diretos de áudio e vídeo (`.mp3`, `.mp4`, `.webm` etc.) e streams HLS (`.m3u8`) ao vivo ou sob demanda.
 - Área de vídeo integrada, com tela cheia e picture-in-picture quando o Chrome oferece suporte.
@@ -57,6 +58,12 @@ O botão de engrenagem abre as preferências, salvas localmente:
 - **Limpar histórico:** remove progresso, item atual e fila.
 - **Limpar biblioteca:** apaga todas as mídias e capas do dispositivo.
 
+## Pastas vinculadas
+
+Use **Vincular pasta** para escolher uma pasta e adicionar suas músicas e vídeos à biblioteca sem copiá-los para o armazenamento do AlivePlayer. O vínculo e as referências aos arquivos ficam neste dispositivo; a importação normal de arquivos e pastas continua disponível e continua copiando os arquivos para a biblioteca local.
+
+Na janela **Pastas vinculadas**, use **Atualizar** para reler uma pasta e detectar arquivos adicionados, alterados ou removidos. O Chrome pode pedir autorização novamente. Se um arquivo vinculado não puder ser acessado após reiniciar o navegador, atualize a pasta e conceda a permissão solicitada. **Desvincular** remove a pasta e seus itens da biblioteca, sem apagar os arquivos originais. A atualização é manual; o player não monitora mudanças em tempo real.
+
 ## Capas e letras
 
 As capas embutidas nos arquivos são exibidas na biblioteca e no player. Também é possível importar uma imagem junto com a música: imagens com o mesmo nome-base ou nomes como `cover`, `folder`, `front`, `album` e `artwork` são associadas à mídia da mesma pasta. Vídeos sem capa usam uma miniatura extraída do próprio vídeo.
@@ -85,12 +92,13 @@ Na visualização normal, os controles personalizados do AlivePlayer continuam a
 
 ## Armazenamento e privacidade
 
-- **IndexedDB (`aliveplayer.tracks`):** arquivos de áudio/vídeo, capas e referências de streams.
+- **IndexedDB (`aliveplayer.tracks`):** arquivos importados, capas, referências de streams e referências aos arquivos de pastas vinculadas.
+- **IndexedDB (`aliveplayer.folders`):** handles e nomes das pastas vinculadas.
 - **`chrome.storage.local`:** preferências (`ap:settings`), última mídia (`ap:state`) e progresso por arquivo (`ap:progress:*`).
 - **`chrome.storage.session`:** id da aba do player, usado como fallback para reabrir a mesma aba.
 - **Migração:** biblioteca de `musicplay.tracks` e chaves `mp:*` são importadas automaticamente para os novos nomes na primeira execução.
 - **Permissões:** `storage`, `unlimitedStorage` e acesso HTTP/HTTPS para carregar links e streams escolhidos por você. Não há `tabs`, scripts de conteúdo nem coleta de dados.
-- A exclusão de uma mídia remove o blob do IndexedDB e o progresso associado. Limpar a biblioteca também revoga capas e miniaturas em memória.
+- A exclusão de uma mídia importada remove seu blob do IndexedDB; para uma mídia vinculada, remove apenas a referência. Desvincular ou limpar a biblioteca não apaga os arquivos originais. A limpeza também revoga capas e miniaturas em memória.
 
 ## Estrutura
 
@@ -135,6 +143,7 @@ No GitHub Codespaces, use a porta `8000` encaminhada pelo editor ou o endereço 
 - A qualidade máxima de HLS depende do que o manifesto oferece e do suporte do Chrome aos codecs da variante.
 - A lista é renderizada inteira; bibliotecas com milhares de itens podem ficar pesadas.
 - A importação é sequencial e valida um arquivo por vez (há botão de cancelar).
+- Pastas vinculadas dependem da API File System Access do Chrome e da permissão de leitura concedida pelo usuário; alterações só aparecem após atualizar a pasta.
 - O dedupe usa SHA-256 do conteúdo, mas arquivos maiores que 180 MB usam nome + tamanho e não têm metadados lidos.
 - Metadados de vídeo são lidos em MP4/M4V; WebM usa o nome do arquivo e OGV depende dos comentários Vorbis/Opus presentes no contêiner.
 - A miniatura de vídeos sem capa é extraída de um quadro próximo de 15% da duração; se o navegador não conseguir decodificar o quadro, usa-se a arte gerada.

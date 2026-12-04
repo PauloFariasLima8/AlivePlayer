@@ -2284,6 +2284,60 @@ button.lyric-line:focus-visible {
   line-height: 1.6;
 }
 
+.folders-dialog .settings-body {
+  padding-top: 0;
+}
+
+.folders-hint {
+  padding: 0 2px;
+}
+
+.folders-empty {
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.folder-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.folder-link-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.folder-link-info strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-link-info small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.folder-link-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.folders-actions {
+  margin-top: 14px;
+}
+
 body.reduce-motion *,
 body.reduce-motion *::before,
 body.reduce-motion *::after {
@@ -2390,6 +2444,7 @@ body.reduce-motion *::after {
   }
 
   #addFolder,
+  #foldersBtn,
   #addStream {
     width: 38px;
     padding: 0;
@@ -2397,6 +2452,7 @@ body.reduce-motion *::after {
   }
 
   #addFolder .btn-label,
+  #foldersBtn .btn-label,
   #addStream .btn-label {
     display: none;
   }

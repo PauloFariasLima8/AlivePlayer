@@ -9,6 +9,7 @@ Reunir músicas, vídeos e streams escolhidos pelo usuário em uma biblioteca lo
 ## Funcionalidades
 
 - Importar arquivos ou pastas, inclusive por arrastar e soltar.
+- Vincular pastas locais para acessar arquivos no local original sem copiá-los; a importação tradicional permanece disponível.
 - Reproduzir formatos de áudio e vídeo suportados pelo Chrome, respeitando os codecs disponíveis no navegador.
 - Adicionar links diretos de mídia e streams HLS, incluindo transmissões ao vivo.
 - Mostrar metadados e capas incorporadas, imagens auxiliares e miniaturas de vídeo.
@@ -24,6 +25,7 @@ Reunir músicas, vídeos e streams escolhidos pelo usuário em uma biblioteca lo
 - `background.js` abre ou foca a página do player quando o usuário aciona a extensão.
 - `player.html` e `player.css` definem a interface responsiva.
 - `player.js` coordena a biblioteca, IndexedDB, importação, streaming, reprodução, fila e persistência.
+- Pastas vinculadas são guardadas no IndexedDB e podem ser atualizadas manualmente; o navegador pode solicitar autorização novamente.
 - `metadata.js` lê metadados e capas de formatos de mídia suportados.
 - `lyrics.js` interpreta letras simples e arquivos LRC sincronizados.
 - `vendor/` contém hls.js e sua licença para reprodução HLS.
@@ -33,6 +35,8 @@ Reunir músicas, vídeos e streams escolhidos pelo usuário em uma biblioteca lo
 ## Armazenamento e privacidade
 
 Os blobs de mídia e as capas são guardados no IndexedDB. Preferências, estado da reprodução e progresso são mantidos em `chrome.storage.local`; a identificação temporária da aba usa `chrome.storage.session`. A extensão não envia dados para servidores do AlivePlayer.
+
+Pastas vinculadas guardam referências File System Access no IndexedDB e leem os arquivos da localização original. A permissão pode ser solicitada novamente pelo Chrome; o app não monitora mudanças em tempo real.
 
 Para streams remotos, o navegador acessa a origem escolhida pelo usuário. CORS, autenticação, URLs expiradas ou codecs não suportados podem impedir a reprodução. O projeto não oferece suporte a DRM, DASH ou extração de mídia de plataformas protegidas.
 
