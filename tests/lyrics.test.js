@@ -1,7 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { parse, findActive, MAX_LYRICS_CHARS } = require("../lyrics.js");
+const {
+  parse,
+  findActive,
+  buildSearchUrl,
+  buildTranslationUrl,
+  MAX_LYRICS_CHARS
+} = require("../lyrics.js");
 
 test("lê LRC, múltiplos timestamps, offset e ordena as linhas", () => {
   const result = parse(
@@ -36,6 +42,24 @@ test("localiza a linha sincronizada ativa antes, entre e após timestamps", () =
   assert.equal(findActive(lines, 4), 1);
   assert.equal(findActive(lines, 8), 1);
   assert.equal(findActive([], 0), -1);
+});
+
+test("gera busca web codificando título e artista", () => {
+  const url = new URL(buildSearchUrl("Amor & Paz", "Artista/Banda"));
+
+  assert.equal(url.origin, "https://www.google.com");
+  assert.equal(url.pathname, "/search");
+  assert.equal(url.searchParams.get("q"), "Artista/Banda Amor & Paz letra lyrics");
+});
+
+test("gera link do Google Tradutor com a letra e destino em português", () => {
+  const url = new URL(buildTranslationUrl("Love & peace\nSecond line"));
+
+  assert.equal(url.origin, "https://translate.google.com");
+  assert.equal(url.searchParams.get("sl"), "auto");
+  assert.equal(url.searchParams.get("tl"), "pt");
+  assert.equal(url.searchParams.get("text"), "Love & peace\nSecond line");
+  assert.equal(url.searchParams.get("op"), "translate");
 });
 
 test("limita o tamanho processado e retorna vazio para texto em branco", () => {

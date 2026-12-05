@@ -4,6 +4,15 @@ Player de músicas, vídeos e streams para Chrome (Manifest V3), com biblioteca 
 
 A biblioteca, os arquivos e o progresso ficam no dispositivo. Nenhum dado é enviado para servidores do AlivePlayer. Streams são acessados diretamente na origem escolhida por você.
 
+## Versão 1.5.1
+
+- Permissões de acesso **por site**: o Chrome pede autorização apenas ao host do stream, no lugar do acesso a todos os sites.
+- Cache do service worker restrito ao app shell; segmentos de mídia e requisições `Range` não são cacheados.
+- Importação com memória limitada: arquivos até 24 MB são lidos inteiros; acima disso, só os primeiros 4 MB e o dedupe usa nome + tamanho.
+- O progresso de reprodução é gravado independentemente da opção de retomar.
+- Fila, aleatório, ordenação/busca, dedupe e preferências extraídos para `core.js`, com testes próprios.
+- `npm run package` gera o zip de distribuição sem `dev/` e `tests/`.
+
 ## Recursos
 
 - Importação de arquivos ou pastas inteiras, inclusive por arrastar e soltar.
@@ -28,13 +37,17 @@ A biblioteca, os arquivos e o progresso ficam no dispositivo. Nenhum dado é env
 1. Abra `chrome://extensions` no Chrome.
 2. Ative o **Modo do desenvolvedor**.
 3. Clique em **Carregar sem compactação** e selecione a pasta deste projeto.
-4. Clique no ícone do AlivePlayer. A primeira execução abre a página do player.
+4. Clique no ícone do AlivePlayer. A primeira execução abre o player em uma janela independente.
+
+Como extensões Chrome não são adicionadas automaticamente ao menu de aplicativos do Chrome OS, ela não aparece na prateleira apenas por ser instalada. Fixar a extensão na barra do Chrome só a mantém no navegador; para ter o player como app na prateleira, instale a versão PWA (instruções abaixo).
+
+Para manter a extensão à mão no navegador, clique no menu de extensões do Chrome e fixe AlivePlayer na barra.
 
 A versão mínima declarada é Chrome 109. Em versões anteriores ao Chrome 116, a localização da aba já aberta usa um fallback via `storage.session`; a partir da 116, a extensão encontra a página mesmo após reiniciar o navegador.
 
 ## Streaming
 
-Cole um link direto em **Link** ou arraste um arquivo `.m3u8` para a página. O player identifica o tipo de mídia, busca metadados quando possível e integra o stream à biblioteca como qualquer outro item.
+Cole um link direto em **Link** ou arraste um arquivo `.m3u8` para a página. O player identifica o tipo de mídia, busca metadados quando possível e integra o stream à biblioteca como qualquer outro item. Ao adicionar um link, o Chrome pede autorização de acesso **apenas ao site de origem**; sem ela o stream não é adicionado. A autorização fica salva e pode ser revogada em `chrome://extensions`. Streams adicionados antes de uma atualização que trouxe as permissões por site podem precisar ser removidos e adicionados de novo para conceder o acesso.
 
 | Tipo | Suporte |
 | --- | --- |
@@ -50,7 +63,7 @@ Alguns servidores bloqueiam acesso por CORS, autenticação, cookies de terceiro
 
 O botão de engrenagem abre as preferências, salvas localmente:
 
-- **Retomar de onde parou:** restaura a posição da última mídia.
+- **Retomar de onde parou:** restaura a posição da última mídia. O progresso continua sendo registrado para o histórico mesmo com a opção desligada.
 - **Velocidade padrão:** aplica 0,75× a 2× a cada nova reprodução.
 - **Qualidade máxima (HLS):** limita a resolução máxima do stream.
 - **Reduzir movimento:** desativa animações e transições.
@@ -68,7 +81,7 @@ Na janela **Pastas vinculadas**, use **Atualizar** para reler uma pasta e detect
 
 As capas embutidas nos arquivos são exibidas na biblioteca e no player. Também é possível importar uma imagem junto com a música: imagens com o mesmo nome-base ou nomes como `cover`, `folder`, `front`, `album` e `artwork` são associadas à mídia da mesma pasta. Vídeos sem capa usam uma miniatura extraída do próprio vídeo.
 
-Abra o botão de letra no player para ver a letra da mídia atual. Letras podem vir embutidas nos metadados, de arquivos `.lrc`/`.txt` importados junto com a música ou ser adicionadas no editor. Arquivos LRC com timestamps acompanham a reprodução e permitem avançar ao clicar numa linha. O estilo escolhido — **Limpa**, **Karaokê** ou **Palco** — fica salvo nas preferências locais.
+Abra o botão de letra no player para ver a letra da mídia atual. Letras podem vir embutidas nos metadados, de arquivos `.lrc`/`.txt` importados junto com a música ou ser adicionadas no editor. Quando não houver letra local, **Buscar na internet** abre uma pesquisa com o título e o artista; essa consulta só é enviada ao Google após o clique e a letra não é baixada nem salva automaticamente. Para letras próprias ou de domínio público, **Traduzir letra** abre o Google Tradutor com destino em português; o texto só é enviado ao Google quando o botão é acionado, e a troca de idiomas permite voltar ao original. Arquivos LRC com timestamps acompanham a reprodução e permitem avançar ao clicar numa linha. O estilo escolhido — **Limpa**, **Karaokê** ou **Palco** — fica salvo nas preferências locais.
 
 ## Metadados suportados
 
@@ -94,10 +107,11 @@ Na visualização normal, os controles personalizados do AlivePlayer continuam a
 
 - **IndexedDB (`aliveplayer.tracks`):** arquivos importados, capas, referências de streams e referências aos arquivos de pastas vinculadas.
 - **IndexedDB (`aliveplayer.folders`):** handles e nomes das pastas vinculadas.
-- **`chrome.storage.local`:** preferências (`ap:settings`), última mídia (`ap:state`) e progresso por arquivo (`ap:progress:*`).
+- **`chrome.storage.local`:** preferências (`ap:settings`), última mídia (`ap:state`) e progresso por arquivo (`ap:progress:*`), gravado a cada 15 s e ao pausar, independentemente da opção de retomada.
+- **Cache do app (PWA):** o service worker guarda somente os arquivos da interface (`player.html`, scripts, estilos, ícones e hls.js). Segmentos de mídia, streams e requisições `Range` não são interceptados nem cacheados.
 - **`chrome.storage.session`:** id da aba do player, usado como fallback para reabrir a mesma aba.
 - **Migração:** biblioteca de `musicplay.tracks` e chaves `mp:*` são importadas automaticamente para os novos nomes na primeira execução.
-- **Permissões:** `storage`, `unlimitedStorage` e acesso HTTP/HTTPS para carregar links e streams escolhidos por você. Não há `tabs`, scripts de conteúdo nem coleta de dados.
+- **Permissões:** `storage` e `unlimitedStorage`. O acesso HTTP/HTTPS é opcional e pedido por site no momento em que você adiciona um link ou stream; não há acesso amplo a todos os sites, `tabs`, scripts de conteúdo nem coleta de dados.
 - A exclusão de uma mídia importada remove seu blob do IndexedDB; para uma mídia vinculada, remove apenas a referência. Desvincular ou limpar a biblioteca não apaga os arquivos originais. A limpeza também revoga capas e miniaturas em memória.
 
 ## Estrutura
@@ -107,24 +121,25 @@ manifest.json       configuração da extensão
 background.js       abre/foca a aba do player
 player.html         estrutura da interface
 player.css          estilos, área de vídeo e responsividade
+core.js             fila e aleatório, ordenação/busca, dedupe e preferências
 metadata.js         parser de tags de mídia (sem dependências)
 lyrics.js           parser de letras simples e LRC sincronizadas
-player.js           IndexedDB, importação, streaming, fila e persistência
+player.js           IndexedDB, importação, streaming e persistência
 vendor/hls.min.js   motor HLS hls.js 1.7.4
 vendor/hls.LICENSE  licença do hls.js
-dev/                servidor e shim para testar no navegador
-tests/              testes unitários dos parsers de metadados e letras
+dev/                servidor, shim e empacotador para desenvolvimento
+tests/              testes dos parsers e da lógica de fila, dedupe e preferências
 ```
 
 ## Desenvolvimento
 
-Requer Node.js 18+ apenas para os testes:
+Requer Node.js 18+ para testes, demonstração e empacotamento:
 
 ```bash
 npm test
 ```
 
-Os testes constroem arquivos de mídia em memória para validar os metadados e verificam a leitura de letras simples e LRC. Não é necessário instalar dependências.
+Os testes constroem arquivos de mídia em memória para validar os metadados, verificam a leitura de letras simples e LRC e cobrem a lógica pura de `core.js`: ordenação e busca, avanço/retrocesso na fila, aleatório sem repetir itens, deduplicação por fingerprint e validação de preferências. Não é necessário instalar dependências.
 
 ### Testar no navegador sem instalar a extensão
 
@@ -133,6 +148,27 @@ npm run demo
 ```
 
 Abra `http://localhost:8000`. O servidor injeta `dev/web-shim.js`, que implementa `chrome.storage.local` sobre `localStorage`, permitindo testar importação, reprodução, miniaturas, fila, streaming e retomada. Nesse modo o service worker e o controle de aba única da extensão não são usados.
+
+### Empacotar para distribuição
+
+```bash
+npm run package
+```
+
+Gera `AlivePlayer-<versão>.zip` a partir do `manifest.json`, com apenas os arquivos da extensão. `dev/`, `tests/`, `.git`, `node_modules` e zips antigos ficam de fora. O empacotador usa somente `zlib` do Node, sem dependências externas.
+
+### Instalar como aplicativo no Chrome OS
+
+Uma extensão não pode criar um ícone na gaveta de aplicativos do Chrome OS. Para ter um ícone real no launcher, hospede o projeto em HTTPS e abra a URL em `/`, ou use o servidor de demonstração em `localhost`.
+
+No Chrome OS:
+
+1. Abra a URL do AlivePlayer.
+2. No menu do Chrome, escolha **Instalar AlivePlayer** ou use **Instalar app** em **Configurações** do player, quando disponível.
+3. Confirme a instalação e abra o AlivePlayer pelo launcher.
+4. Clique com o botão direito em AlivePlayer na prateleira ou no launcher e escolha **Fixar na prateleira**.
+
+O ChromeOS exige essa confirmação manual; um site não pode fixar a si próprio na prateleira. O aplicativo instalado usa o mesmo player em modo PWA independente, enquanto a biblioteca continua guardada localmente no navegador.
 
 No GitHub Codespaces, use a porta `8000` encaminhada pelo editor ou o endereço `https://<nome-do-codespace>-8000.app.github.dev`.
 
@@ -144,7 +180,7 @@ No GitHub Codespaces, use a porta `8000` encaminhada pelo editor ou o endereço 
 - A lista é renderizada inteira; bibliotecas com milhares de itens podem ficar pesadas.
 - A importação é sequencial e valida um arquivo por vez (há botão de cancelar).
 - Pastas vinculadas dependem da API File System Access do Chrome e da permissão de leitura concedida pelo usuário; alterações só aparecem após atualizar a pasta.
-- O dedupe usa SHA-256 do conteúdo, mas arquivos maiores que 180 MB usam nome + tamanho e não têm metadados lidos.
+- O dedupe usa SHA-256 do conteúdo até 24 MB. Acima disso o fingerprint é nome + tamanho e apenas os primeiros 4 MB são lidos: tags no início (MP3, FLAC, OGG, WAV) continuam disponíveis, mas metadados de MP4 com `moov` no final podem não ser encontrados. Itens grandes já importados continuam sendo reconhecidos por nome + tamanho.
 - Metadados de vídeo são lidos em MP4/M4V; WebM usa o nome do arquivo e OGV depende dos comentários Vorbis/Opus presentes no contêiner.
 - A miniatura de vídeos sem capa é extraída de um quadro próximo de 15% da duração; se o navegador não conseguir decodificar o quadro, usa-se a arte gerada.
 - A tela cheia e o picture-in-picture usam os recursos do Chrome; em tela cheia, os controles nativos substituem os personalizados.

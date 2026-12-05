@@ -1,0 +1,27 @@
+{
+  "id": "/",
+  "name": "AlivePlayer — Música e Vídeo",
+  "short_name": "AlivePlayer",
+  "description": "Player local de músicas, vídeos e streams HLS.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#10151f",
+  "background_color": "#10151f",
+  "icons": [
+    {
+      "src": "/icons/icon128.png",
+      "sizes": "128x128",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["music", "entertainment"]
+}

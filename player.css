@@ -2055,6 +2055,13 @@ button.lyric-line:focus-visible {
   line-height: 1.55;
 }
 
+.lyrics-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 .lyrics-editor-dialog {
   width: min(94vw, 620px);
   padding: 24px;

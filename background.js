@@ -32,7 +32,6 @@ async function openPlayer() {
   if (Number.isInteger(tabId)) {
     try {
       const tab = await chrome.tabs.get(tabId);
-      await chrome.tabs.update(tab.id, { active: true });
       if (Number.isInteger(tab.windowId)) {
         await chrome.windows.update(tab.windowId, { focused: true });
       }
@@ -49,8 +48,16 @@ async function openPlayer() {
     }
   }
 
-  const tab = await chrome.tabs.create({ url: chrome.runtime.getURL(PLAYER_PAGE) });
-  if (Number.isInteger(tab.id)) {
+  const created = await chrome.windows.create({
+    url: chrome.runtime.getURL(PLAYER_PAGE),
+    type: "popup",
+    focused: true,
+    width: 1280,
+    height: 800
+  });
+
+  const tab = created.tabs && created.tabs.find((item) => Number.isInteger(item.id));
+  if (tab) {
     try {
       await chrome.storage.session.set({ playerTabId: tab.id });
     } catch {

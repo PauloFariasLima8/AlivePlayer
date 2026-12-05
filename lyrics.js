@@ -91,7 +91,25 @@
     return result;
   }
 
-  const api = { parse, findActive, MAX_LYRICS_CHARS };
+  function buildSearchUrl(title, artist) {
+    const query = [artist, title, "letra", "lyrics"]
+      .map((value) => String(value || "").trim())
+      .filter(Boolean)
+      .join(" ");
+    return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+  }
+
+  function buildTranslationUrl(text) {
+    const params = new URLSearchParams({
+      sl: "auto",
+      tl: "pt",
+      text: String(text || ""),
+      op: "translate"
+    });
+    return `https://translate.google.com/?${params}`;
+  }
+
+  const api = { parse, findActive, buildSearchUrl, buildTranslationUrl, MAX_LYRICS_CHARS };
 
   if (typeof module === "object" && module.exports) {
     module.exports = api;

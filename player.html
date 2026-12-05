@@ -3,8 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="aliveplayer-version" content="1.5.0">
+  <meta name="aliveplayer-version" content="1.5.1">
+  <meta name="theme-color" content="#10151f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AlivePlayer">
   <title>AlivePlayer — Música e Vídeo</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="128x128" href="/icons/icon128.png">
+  <link rel="apple-touch-icon" href="/icons/icon128.png">
   <link rel="stylesheet" href="player.css">
 </head>
 <body>
@@ -233,6 +240,16 @@
     </div>
     <div class="settings-body">
       <section class="settings-section">
+        <h3>Chromebook</h3>
+        <div class="setting-row">
+          <span>
+            <strong>Fixar AlivePlayer na prateleira</strong>
+            <small id="appInstallInfo">Instale o app e depois fixe-o manualmente pelo launcher do ChromeOS.</small>
+          </span>
+          <button class="btn btn-small" id="appInstallBtn" type="button" hidden>Instalar app</button>
+        </div>
+      </section>
+      <section class="settings-section">
         <h3>Reprodução</h3>
         <label class="setting-row" for="settingResume">
           <span>
@@ -354,6 +371,7 @@
           </div>
         </div>
         <div class="lyrics-head-actions">
+          <a class="btn btn-small" id="lyricsTranslateBtn" href="https://translate.google.com/" target="_blank" rel="noopener noreferrer" title="Abre o Google Tradutor; o texto da letra será enviado ao Google" hidden>Traduzir letra</a>
           <button class="btn btn-small" id="lyricsEditBtn" type="button" disabled>Editar letra</button>
           <button class="icon-btn small" id="lyricsCloseBtn" type="button" aria-label="Fechar letra">
             <svg aria-hidden="true"><use href="#i-x"></use></svg>
@@ -379,8 +397,11 @@
           <svg><use href="#i-lyrics"></use></svg>
         </div>
         <h3 id="lyricsEmptyTitle">Sem letra para esta música</h3>
-        <p id="lyricsEmptyText">Adicione um arquivo .lrc sincronizado ou cole o texto para acompanhar a reprodução.</p>
-        <button class="btn btn-primary" id="lyricsAddBtn" type="button">Adicionar letra</button>
+        <p id="lyricsEmptyText">Busque a letra na internet ou adicione um arquivo .lrc sincronizado para acompanhar a reprodução.</p>
+        <div class="lyrics-empty-actions">
+          <a class="btn" id="lyricsSearchBtn" href="https://www.google.com/" target="_blank" rel="noopener noreferrer" hidden>Buscar na internet</a>
+          <button class="btn btn-primary" id="lyricsAddBtn" type="button">Adicionar letra</button>
+        </div>
       </div>
     </div>
   </dialog>
@@ -507,6 +528,7 @@
     </defs>
   </svg>
 
+  <script src="core.js"></script>
   <script src="metadata.js"></script>
   <script src="lyrics.js"></script>
   <script src="player.js"></script>

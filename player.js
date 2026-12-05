@@ -13,28 +13,38 @@ const HLS_SCRIPT = "vendor/hls.min.js";
 const STREAM_FINGERPRINT_PREFIX = "url:";
 const AUDIO_EXTENSIONS = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba|webm)$/i;
 const VIDEO_EXTENSIONS = /\.(mp4|m4v|webm|ogv)$/i;
-const SORT_VALUES = new Set(["recent", "name-asc", "name-desc", "duration"]);
-const REPEAT_VALUES = new Set(["off", "all", "one"]);
-const RATE_VALUES = new Set([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
-const STREAM_QUALITY_VALUES = new Set(["auto", "1080", "720", "480", "360"]);
-const LYRICS_STYLES = new Set(["clean", "karaoke", "stage"]);
 const UNSUPPORTED_STREAM_HOSTS = /(^|\.)(youtube\.com|youtu\.be|netflix\.com|disneyplus\.com|spotify\.com|deezer\.com|twitch\.tv|vimeo\.com)$/i;
-const DEFAULT_SETTINGS = Object.freeze({
-  resumePlayback: true,
-  defaultRate: 1,
-  streamQuality: "auto",
-  confirmRemoval: true,
-  reduceMotion: false,
-  lyricsStyle: "karaoke"
-});
+
+const Core = globalThis.AlivePlayerCore;
+if (!Core) throw new Error("core.js precisa ser carregado antes de player.js.");
+
+const {
+  SORT_VALUES,
+  REPEAT_VALUES,
+  RATE_VALUES,
+  STREAM_QUALITY_VALUES,
+  LYRICS_STYLES,
+  DEFAULT_SETTINGS,
+  normalizeText,
+  formatTime,
+  parseTrackName,
+  legacyFingerprint,
+  sortTracks,
+  filterTracks,
+  buildFingerprintIndex,
+  sanitizeSettings,
+  MAX_HASH_BYTES,
+  getAdjacentTrack: findAdjacentTrack,
+  rememberShufflePosition: pushShuffleHistory,
+  resetShuffleMemory: clearShuffleHistory
+} = Core;
 const PROGRESS_SAVE_INTERVAL = 15000;
-const MAX_INSPECT_BYTES = 180 * 1024 * 1024;
+const HEADER_INSPECT_BYTES = 4 * 1024 * 1024;
 const MAX_LYRICS_CHARS = 200000;
 const MAX_SIDECAR_COVER_BYTES = 12 * 1024 * 1024;
 const LYRICS_EXTENSIONS = /\.(lrc|txt)$/i;
 const IMAGE_EXTENSIONS = /\.(jpe?g|png|webp|gif|avif|bmp)$/i;
 const COVER_NAMES = ["cover", "folder", "front", "album", "artwork"];
-const collator = new Intl.Collator("pt-BR", { sensitivity: "base", numeric: true });
 
 const $ = (id) => document.getElementById(id);
 
@@ -98,6 +108,8 @@ const els = {
   streamSubmit: $("streamSubmit"),
   settingsDialog: $("settingsDialog"),
   settingsClose: $("settingsClose"),
+  appInstallInfo: $("appInstallInfo"),
+  appInstallBtn: $("appInstallBtn"),
   settingResume: $("settingResume"),
   settingRate: $("settingRate"),
   settingQuality: $("settingQuality"),
@@ -116,6 +128,7 @@ const els = {
   lyricsBtn: $("lyricsBtn"),
   lyricsDialog: $("lyricsDialog"),
   lyricsCloseBtn: $("lyricsCloseBtn"),
+  lyricsTranslateBtn: $("lyricsTranslateBtn"),
   lyricsEditBtn: $("lyricsEditBtn"),
   lyricsStyles: $("lyricsStyles"),
   lyricsCover: $("lyricsCover"),
@@ -126,6 +139,7 @@ const els = {
   lyricsEmpty: $("lyricsEmpty"),
   lyricsEmptyTitle: $("lyricsEmptyTitle"),
   lyricsEmptyText: $("lyricsEmptyText"),
+  lyricsSearchBtn: $("lyricsSearchBtn"),
   lyricsAddBtn: $("lyricsAddBtn"),
   lyricsEditorDialog: $("lyricsEditorDialog"),
   lyricsEditorTitle: $("lyricsEditorTitle"),
@@ -173,10 +187,10 @@ let lastAudibleVolume = 0.8;
 let dragDepth = 0;
 let pendingRemoval = null;
 let dbPromise = null;
+let deferredInstallPrompt = null;
 let importController = null;
 let folderScanInProgress = false;
-let shuffleBag = [];
-let shuffleHistory = [];
+const shuffleMemory = Core.createShuffleMemory();
 let hlsInstance = null;
 let hlsLibraryPromise = null;
 let hlsReady = false;
@@ -992,6 +1006,46 @@ async function probeStream(url, signal) {
   }
 }
 
+function streamOriginPattern(value) {
+  try {
+    // Match patterns não aceitam porta: o padrão cobre o host em qualquer porta.
+    const url = new URL(value);
+    return `${url.protocol}//${url.hostname}/*`;
+  } catch {
+    return "";
+  }
+}
+
+/*
+ * Pede acesso apenas ao site do stream (permissão opcional). Precisa ser
+ * chamada durante o gesto do usuário, antes de qualquer await.
+ */
+function requestStreamSiteAccess(rawUrl) {
+  if (!chrome.permissions || typeof chrome.permissions.request !== "function") {
+    return Promise.resolve(true);
+  }
+
+  const pattern = streamOriginPattern(rawUrl);
+  if (!pattern) return Promise.resolve(true);
+
+  try {
+    return chrome.permissions.request({ origins: [pattern] }).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+function warnMissingSiteAccess(track) {
+  const pattern = track?.url ? streamOriginPattern(track.url) : "";
+  if (!pattern || !chrome.permissions || typeof chrome.permissions.contains !== "function") return;
+
+  chrome.permissions.contains({ origins: [pattern] }).then((granted) => {
+    if (!granted) {
+      toast("O acesso a este site não está autorizado. Remova e adicione o link novamente para conceder a permissão.", { duration: 6000 });
+    }
+  }).catch(() => {});
+}
+
 async function addStream(rawUrl, rawTitle) {
   const url = normalizeStreamUrl(rawUrl);
   const fingerprint = `${STREAM_FINGERPRINT_PREFIX}${url}`;
@@ -1071,6 +1125,12 @@ async function submitStream(event) {
   setStreamBusy(true);
 
   try {
+    const permission = await requestStreamSiteAccess(els.streamUrl.value);
+    if (!permission) {
+      showStreamError("Autorize o acesso a este site para adicionar o stream.");
+      return;
+    }
+
     const added = await addStream(els.streamUrl.value, els.streamTitleInput.value);
     if (added) {
       els.streamDialog.close();
@@ -1084,31 +1144,6 @@ async function submitStream(event) {
   }
 }
 
-
-function parseTrackName(fileName) {
-  const base = String(fileName || "")
-    .replace(/\.[^./\\]+$/, "")
-    .replace(/^\d{1,3}[\s._-]+/, "")
-    .trim();
-  const parts = base.split(/\s+[-–—]\s+/);
-
-  if (parts.length > 1) {
-    const artist = parts.shift().trim();
-    const title = parts.join(" - ").trim();
-    if (artist && title) {
-      return { artist, title };
-    }
-  }
-
-  return {
-    artist: "Artista desconhecido",
-    title: base || fileName || "Mídia sem nome"
-  };
-}
-
-function legacyFingerprint(fileName, size) {
-  return `${fileName}:${size}`;
-}
 
 function abortError() {
   const error = new Error("Importação cancelada.");
@@ -1130,18 +1165,20 @@ async function inspectFile(file, signal) {
     metadata: null
   };
 
-  if (file.size > MAX_INSPECT_BYTES) return result;
+  // Arquivos grandes: só o cabeçalho é lido e o dedupe usa nome+tamanho.
+  const wholeFile = file.size <= MAX_HASH_BYTES;
+  const source = wholeFile ? file : file.slice(0, HEADER_INSPECT_BYTES);
 
   let buffer;
   try {
-    buffer = await file.arrayBuffer();
+    buffer = await source.arrayBuffer();
   } catch {
     return result;
   }
 
   if (signal?.aborted) throw abortError();
 
-  if (typeof crypto !== "undefined" && crypto.subtle) {
+  if (wholeFile && typeof crypto !== "undefined" && crypto.subtle) {
     try {
       result.fingerprint = `sha256:${await sha256Hex(buffer)}`;
     } catch {
@@ -1160,27 +1197,6 @@ async function inspectFile(file, signal) {
   }
 
   return result;
-}
-
-function normalizeText(value) {
-  return String(value || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-}
-
-function formatTime(value) {
-  if (!Number.isFinite(value) || value < 0) return "0:00";
-  const total = Math.floor(value);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-  }
-
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 function hashString(value) {
@@ -1285,103 +1301,32 @@ function currentTrack() {
 }
 
 function getSortedTracks() {
-  const tracks = [...state.tracks];
-
-  switch (state.sort) {
-    case "name-asc":
-      tracks.sort((first, second) => collator.compare(first.title, second.title) || collator.compare(first.artist, second.artist));
-      break;
-    case "name-desc":
-      tracks.sort((first, second) => collator.compare(second.title, first.title) || collator.compare(second.artist, first.artist));
-      break;
-    case "duration":
-      tracks.sort((first, second) => (first.duration || 0) - (second.duration || 0) || collator.compare(first.title, second.title));
-      break;
-    default:
-      tracks.sort((first, second) => (second.addedAt || 0) - (first.addedAt || 0) || collator.compare(first.title, second.title));
-      break;
-  }
-
-  return tracks;
+  return sortTracks(state.tracks, state.sort);
 }
 
 function getVisibleTracks() {
-  const query = normalizeText(searchTerm.trim());
-  const tracks = getSortedTracks();
-  if (!query) return tracks;
-  return tracks.filter((track) =>
-    normalizeText(`${track.title} ${track.artist} ${track.album || ""} ${track.fileName || ""}`).includes(query)
-  );
+  return filterTracks(state.tracks, state.sort, searchTerm);
 }
 
 function getPlaybackQueue() {
   return getVisibleTracks();
 }
 
-function refillShuffleBag(queue) {
-  shuffleBag = queue.map((track) => track.id).filter((id) => id !== state.currentId);
-}
-
-function pickShuffleTrack(queue) {
-  const valid = new Set(queue.map((track) => track.id));
-  shuffleBag = shuffleBag.filter((id) => valid.has(id) && id !== state.currentId);
-
-  if (!shuffleBag.length) refillShuffleBag(queue);
-  if (!shuffleBag.length) return queue[0] || null;
-
-  const index = Math.floor(Math.random() * shuffleBag.length);
-  const id = shuffleBag.splice(index, 1)[0];
-  return queue.find((track) => track.id === id) || null;
-}
-
-function pickShufflePrevious(queue) {
-  const valid = new Set(queue.map((track) => track.id));
-
-  while (shuffleHistory.length) {
-    const id = shuffleHistory.pop();
-    if (!valid.has(id) || id === state.currentId) continue;
-    const track = queue.find((item) => item.id === id);
-    if (track) return track;
-  }
-
-  return null;
-}
-
 function rememberShufflePosition() {
-  if (!state.shuffle || !state.currentId) return;
-  shuffleHistory.push(state.currentId);
-  if (shuffleHistory.length > 100) shuffleHistory.shift();
+  if (!state.shuffle) return;
+  pushShuffleHistory(shuffleMemory, state.currentId);
 }
 
 function resetShuffleMemory() {
-  shuffleBag = [];
-  shuffleHistory = [];
+  clearShuffleHistory(shuffleMemory);
 }
 
 function getAdjacentTrack(direction, { wrap = true } = {}) {
-  const queue = getPlaybackQueue();
-  if (!queue.length) return null;
-  if (queue.length === 1) return wrap ? queue[0] : null;
-
-  if (state.shuffle) {
-    if (direction < 0) {
-      const previous = pickShufflePrevious(queue);
-      if (previous) return previous;
-
-      const pool = queue.filter((track) => track.id !== state.currentId);
-      return pool[Math.floor(Math.random() * pool.length)] || queue[0];
-    }
-
-    return pickShuffleTrack(queue) || queue[0];
-  }
-
-  const index = queue.findIndex((track) => track.id === state.currentId);
-  if (index === -1) return queue[0];
-  const nextIndex = index + direction;
-
-  if (nextIndex < 0) return wrap ? queue[queue.length - 1] : null;
-  if (nextIndex >= queue.length) return wrap ? queue[0] : null;
-  return queue[nextIndex];
+  return findAdjacentTrack(getPlaybackQueue(), state.currentId, direction, {
+    wrap,
+    shuffle: state.shuffle,
+    memory: shuffleMemory
+  });
 }
 
 function setRangeFill(element, percent) {
@@ -1668,6 +1613,14 @@ function renderLyrics() {
   els.lyricsTitle.textContent = track?.title || "Nenhuma mídia";
   els.lyricsArtist.textContent = track?.artist || "Selecione uma música para ver a letra";
   els.lyricsEditBtn.disabled = !track;
+  els.lyricsTranslateBtn.hidden = !parsed.lines.length;
+  els.lyricsTranslateBtn.href = parsed.lines.length
+    ? AudioLyrics.buildTranslationUrl(raw)
+    : "https://translate.google.com/";
+  els.lyricsSearchBtn.hidden = !track || Boolean(parsed.lines.length);
+  els.lyricsSearchBtn.href = track
+    ? AudioLyrics.buildSearchUrl(track.title, track.artist)
+    : "https://www.google.com/";
   els.lyricsAddBtn.disabled = !track;
   els.lyricsEditBtn.textContent = track?.lyrics ? "Editar letra" : "Adicionar letra";
   els.lyricsStatus.textContent = !track
@@ -2138,7 +2091,9 @@ async function clearProgress(id) {
 }
 
 function saveProgressNow() {
-  if (!metadataReady || !state.settings.resumePlayback) return;
+  // A preferência controla apenas a restauração; o histórico continua sendo
+  // gravado para alimentar "Limpar histórico" e a retomada futura.
+  if (!metadataReady) return;
   const track = currentTrack();
   if (!track || track.id === discardProgressFor || isLiveTrack(track)) return;
   const duration = audio.duration;
@@ -2311,6 +2266,7 @@ async function attachHlsTrack(track, token, autoplay) {
     state.playing = false;
     updatePlaybackUI();
     toast("Não foi possível carregar este stream.");
+    warnMissingSiteAccess(currentTrack());
     try {
       instance.destroy();
     } catch {
@@ -2932,8 +2888,7 @@ async function importFiles(fileList, { folder = null, fileHandles = new Map() } 
 
   try {
     const existing = await getAllTracks();
-    const seen = new Set();
-    const legacySeen = new Set();
+    const { seen, legacySeen } = buildFingerprintIndex(existing);
     const linkedByPath = new Map(
       folder
         ? existing
@@ -2941,17 +2896,6 @@ async function importFiles(fileList, { folder = null, fileHandles = new Map() } 
             .map((track) => [track.relativePath, track])
         : []
     );
-
-    for (const track of existing) {
-      if (track.fingerprint) seen.add(track.fingerprint);
-      if (
-        (!track.fingerprint || !track.fingerprint.startsWith("sha256:")) &&
-        track.fileName &&
-        Number.isFinite(track.size)
-      ) {
-        legacySeen.add(legacyFingerprint(track.fileName, track.size));
-      }
-    }
 
     const base = Date.now();
 
@@ -3317,33 +3261,6 @@ function observePlayerHeight() {
   window.addEventListener("resize", sync);
 }
 
-function sanitizeSettings(raw) {
-  const source = raw && typeof raw === "object" ? raw : {};
-  const rate = Number(source.defaultRate);
-
-  return {
-    resumePlayback:
-      typeof source.resumePlayback === "boolean"
-        ? source.resumePlayback
-        : DEFAULT_SETTINGS.resumePlayback,
-    defaultRate: RATE_VALUES.has(rate) ? rate : DEFAULT_SETTINGS.defaultRate,
-    streamQuality: STREAM_QUALITY_VALUES.has(source.streamQuality)
-      ? source.streamQuality
-      : DEFAULT_SETTINGS.streamQuality,
-    confirmRemoval:
-      typeof source.confirmRemoval === "boolean"
-        ? source.confirmRemoval
-        : DEFAULT_SETTINGS.confirmRemoval,
-    reduceMotion:
-      typeof source.reduceMotion === "boolean"
-        ? source.reduceMotion
-        : DEFAULT_SETTINGS.reduceMotion,
-    lyricsStyle: LYRICS_STYLES.has(source.lyricsStyle)
-      ? source.lyricsStyle
-      : DEFAULT_SETTINGS.lyricsStyle
-  };
-}
-
 async function loadSettings() {
   try {
     const stored = await chrome.storage.local.get(SETTINGS_KEY);
@@ -3377,7 +3294,7 @@ function syncSettingsUI() {
   els.settingConfirmRemove.checked = state.settings.confirmRemoval;
   els.settingReduceMotion.checked = state.settings.reduceMotion;
 
-  const version = document.querySelector('meta[name="aliveplayer-version"]')?.content || "1.5.0";
+  const version = document.querySelector('meta[name="aliveplayer-version"]')?.content || "1.5.1";
   els.settingsVersion.textContent = `Versão ${version}`;
   updateSettingsInfo();
 }
@@ -3410,6 +3327,44 @@ function openSettingsDialog() {
     els.settingsDialog.setAttribute("open", "");
   }
   window.setTimeout(() => els.settingsClose.focus(), 30);
+}
+
+function updateAppInstallUI() {
+  const installed =
+    (typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches) ||
+    navigator.standalone === true;
+
+  els.appInstallBtn.hidden = installed || !deferredInstallPrompt;
+
+  if (installed) {
+    els.appInstallInfo.textContent =
+      "Para fixar: abra o launcher do ChromeOS, clique com o botão direito em AlivePlayer e escolha Fixar na prateleira.";
+  } else if (deferredInstallPrompt) {
+    els.appInstallInfo.textContent =
+      "Instale o app e depois abra o launcher do ChromeOS, clique com o botão direito em AlivePlayer e escolha Fixar na prateleira.";
+  } else if (location.protocol === "chrome-extension:") {
+    els.appInstallInfo.textContent =
+      "O ChromeOS exige fixação manual. Para ter o app na prateleira, instale a versão web do AlivePlayer pelo Chrome e fixe-a pelo launcher.";
+  } else {
+    els.appInstallInfo.textContent =
+      "Use o menu do Chrome para instalar o AlivePlayer. Depois, no launcher, clique com o botão direito no app e escolha Fixar na prateleira.";
+  }
+}
+
+async function installApp() {
+  if (!deferredInstallPrompt) return;
+
+  const installPrompt = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  updateAppInstallUI();
+
+  try {
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+  } catch {
+    toast("Não foi possível iniciar a instalação do AlivePlayer.");
+  }
 }
 
 function openConfirm({ title, text, confirmLabel = "Confirmar", onConfirm }) {
@@ -3519,6 +3474,16 @@ function bindEvents() {
   els.addStream.addEventListener("click", openStreamDialog);
   els.emptyAddStream.addEventListener("click", openStreamDialog);
   els.settingsBtn.addEventListener("click", openSettingsDialog);
+  els.appInstallBtn.addEventListener("click", installApp);
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    updateAppInstallUI();
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    updateAppInstallUI();
+  });
   els.cancelImport.addEventListener("click", cancelImport);
 
   els.fileInput.addEventListener("change", () => {
@@ -3696,6 +3661,7 @@ function bindEvents() {
     state.playing = false;
     updatePlaybackUI();
     toast("Esta mídia não pôde ser reproduzida.");
+    warnMissingSiteAccess(currentTrack());
   });
 
   document.addEventListener("keydown", handleGlobalKeydown);
@@ -3894,6 +3860,7 @@ function applySavedState(saved) {
 
 async function init() {
   bindEvents();
+  updateAppInstallUI();
   setupMediaSession();
   observePlayerHeight();
   await migrateLegacyStorage();

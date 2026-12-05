@@ -2,6 +2,8 @@
 
 AlivePlayer é uma extensão de player de áudio, vídeo e streams para Google Chrome. É construída com APIs nativas do navegador e Manifest V3, sem processo de compilação e sem dependências de runtime, para que possa ser instalada diretamente como extensão descompactada.
 
+Versão atual: 1.5.1 (permissões por site, cache PWA restrito ao app shell, importação com memória limitada e lógica pura em `core.js`).
+
 ## Objetivo
 
 Reunir músicas, vídeos e streams escolhidos pelo usuário em uma biblioteca local, com reprodução, organização e retomada de progresso. O projeto não possui serviço de backend: arquivos, capas, preferências e histórico permanecem no dispositivo. Streams são carregados diretamente da origem indicada pelo usuário.
@@ -24,13 +26,14 @@ Reunir músicas, vídeos e streams escolhidos pelo usuário em uma biblioteca lo
 - `manifest.json` declara a extensão Manifest V3, permissões e service worker.
 - `background.js` abre ou foca a página do player quando o usuário aciona a extensão.
 - `player.html` e `player.css` definem a interface responsiva.
-- `player.js` coordena a biblioteca, IndexedDB, importação, streaming, reprodução, fila e persistência.
+- `player.js` coordena a biblioteca, IndexedDB, importação, streaming, reprodução e persistência.
+- `core.js` concentra a lógica pura: fila e aleatório sem repetição, ordenação e busca, deduplicação por fingerprint e validação de preferências. Sem DOM ou APIs do Chrome, é testável no Node.
 - Pastas vinculadas são guardadas no IndexedDB e podem ser atualizadas manualmente; o navegador pode solicitar autorização novamente.
 - `metadata.js` lê metadados e capas de formatos de mídia suportados.
 - `lyrics.js` interpreta letras simples e arquivos LRC sincronizados.
 - `vendor/` contém hls.js e sua licença para reprodução HLS.
-- `dev/` fornece um servidor local e um shim para experimentar o player em um navegador sem instalar a extensão.
-- `tests/` contém testes automatizados para os parsers de metadados e letras.
+- `dev/` fornece um servidor local, um shim para experimentar o player sem instalar a extensão e o empacotador do zip de distribuição.
+- `tests/` contém testes automatizados para os parsers de metadados e letras e para a lógica de fila, deduplicação e preferências de `core.js`.
 
 ## Armazenamento e privacidade
 
@@ -38,14 +41,14 @@ Os blobs de mídia e as capas são guardados no IndexedDB. Preferências, estado
 
 Pastas vinculadas guardam referências File System Access no IndexedDB e leem os arquivos da localização original. A permissão pode ser solicitada novamente pelo Chrome; o app não monitora mudanças em tempo real.
 
-Para streams remotos, o navegador acessa a origem escolhida pelo usuário. CORS, autenticação, URLs expiradas ou codecs não suportados podem impedir a reprodução. O projeto não oferece suporte a DRM, DASH ou extração de mídia de plataformas protegidas.
+Para streams remotos, o navegador acessa a origem escolhida pelo usuário. O acesso HTTP/HTTPS é uma permissão opcional concedida por site ao adicionar um link, e não uma permissão ampla para todos os sites. CORS, autenticação, URLs expiradas ou codecs não suportados podem impedir a reprodução. O projeto não oferece suporte a DRM, DASH ou extração de mídia de plataformas protegidas.
 
 ## Requisitos e execução
 
 - Google Chrome 109 ou superior para a instalação da extensão.
 - Node.js 18 ou superior para executar os testes e o servidor de demonstração.
 
-Carregue a pasta do projeto em `chrome://extensions` com o Modo do desenvolvedor ativado. Para validar os parsers, execute:
+Carregue a pasta do projeto em `chrome://extensions` com o Modo do desenvolvedor ativado. Para validar os parsers e a lógica do player, execute:
 
 ```bash
 npm test
@@ -59,6 +62,14 @@ npm run demo
 
 O servidor de demonstração não substitui a extensão: nesse modo, APIs de extensão são simuladas no navegador.
 
+Para gerar o pacote de distribuição sem `dev/` e `tests/`:
+
+```bash
+npm run package
+```
+
+Para instalar o player como aplicativo no Chrome OS, execute `npm run demo` ou hospede o projeto em HTTPS. Use **Instalar app** nas configurações do player, quando disponível, ou o menu do Chrome. Depois, fixe AlivePlayer manualmente na prateleira pelo launcher: o ChromeOS não permite que o app faça isso por conta própria. O manifesto PWA fornece nome, ícones e modo independente.
+
 ## Limitações conhecidas
 
 - A compatibilidade de reprodução depende dos codecs oferecidos pelo Chrome.
@@ -66,6 +77,6 @@ O servidor de demonstração não substitui a extensão: nesse modo, APIs de ext
 - Streams HLS ao vivo não oferecem busca nem retomada de progresso.
 - Bibliotecas grandes podem pesar porque a lista é renderizada inteira.
 - A importação de arquivos ocorre sequencialmente.
-- A leitura de metadados de arquivos muito grandes é limitada para controlar o uso de memória.
+- Arquivos acima de 24 MB não são lidos inteiros: o dedupe usa nome + tamanho e os metadados vêm apenas dos primeiros 4 MB, o que limita o pico de memória da importação.
 
 Consulte o [README.md](./README.md) para detalhes de instalação, formatos de metadados, configurações e limitações.

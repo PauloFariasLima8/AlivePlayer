@@ -121,4 +121,10 @@
   if (!chromeApi.storage) chromeApi.storage = {};
   if (!chromeApi.storage.local) chromeApi.storage.local = local;
   globalThis.__ALIVEPLAYER_WEB_DEMO__ = true;
+
+  if ("serviceWorker" in navigator && location.protocol !== "chrome-extension:") {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
 })();
