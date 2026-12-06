@@ -1,6 +1,6 @@
 {
   "name": "aliveplayer-extension",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "private": true,
   "description": "Player de músicas, vídeos e streams HLS para Chrome, com biblioteca local e retomada de progresso.",
   "scripts": {

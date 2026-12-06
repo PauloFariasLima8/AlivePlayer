@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AlivePlayer — Música e Vídeo",
   "short_name": "AlivePlayer",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Player de músicas, vídeos e streams HLS com biblioteca local, busca, retomada de progresso e reprodução no dispositivo.",
   "minimum_chrome_version": "109",
   "permissions": ["storage", "unlimitedStorage"],

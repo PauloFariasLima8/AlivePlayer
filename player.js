@@ -120,6 +120,9 @@ const els = {
   settingsProgressInfo: $("settingsProgressInfo"),
   settingsLibraryInfo: $("settingsLibraryInfo"),
   settingsVersion: $("settingsVersion"),
+  installDialog: $("installDialog"),
+  installIntro: $("installIntro"),
+  installClose: $("installClose"),
   confirmDialog: $("confirmDialog"),
   confirmTitle: $("confirmTitle"),
   confirmText: $("confirmText"),
@@ -3156,6 +3159,7 @@ function handleGlobalKeydown(event) {
     els.foldersDialog.open ||
     els.streamDialog.open ||
     els.settingsDialog.open ||
+    els.installDialog.open ||
     els.confirmDialog.open ||
     els.lyricsDialog.open ||
     els.lyricsEditorDialog.open
@@ -3294,7 +3298,7 @@ function syncSettingsUI() {
   els.settingConfirmRemove.checked = state.settings.confirmRemoval;
   els.settingReduceMotion.checked = state.settings.reduceMotion;
 
-  const version = document.querySelector('meta[name="aliveplayer-version"]')?.content || "1.5.1";
+  const version = document.querySelector('meta[name="aliveplayer-version"]')?.content || "1.6.0";
   els.settingsVersion.textContent = `Versão ${version}`;
   updateSettingsInfo();
 }
@@ -3329,13 +3333,21 @@ function openSettingsDialog() {
   window.setTimeout(() => els.settingsClose.focus(), 30);
 }
 
-function updateAppInstallUI() {
-  const installed =
+function isAppInstalled() {
+  return (
     (typeof window.matchMedia === "function" &&
       window.matchMedia("(display-mode: standalone)").matches) ||
-    navigator.standalone === true;
+    navigator.standalone === true
+  );
+}
 
-  els.appInstallBtn.hidden = installed || !deferredInstallPrompt;
+function updateAppInstallUI() {
+  const installed = isAppInstalled();
+
+  // O botão fica sempre disponível: sem beforeinstallprompt ele abre o guia com
+  // os passos do menu do Chrome, que é o único caminho em chrome-extension://.
+  els.appInstallBtn.hidden = installed;
+  els.appInstallBtn.textContent = deferredInstallPrompt ? "Instalar app" : "Como instalar";
 
   if (installed) {
     els.appInstallInfo.textContent =
@@ -3345,15 +3357,32 @@ function updateAppInstallUI() {
       "Instale o app e depois abra o launcher do ChromeOS, clique com o botão direito em AlivePlayer e escolha Fixar na prateleira.";
   } else if (location.protocol === "chrome-extension:") {
     els.appInstallInfo.textContent =
-      "O ChromeOS exige fixação manual. Para ter o app na prateleira, instale a versão web do AlivePlayer pelo Chrome e fixe-a pelo launcher.";
+      "Extensões do Chrome nunca aparecem na gaveta de apps do ChromeOS. Use Como instalar para abrir a versão web e fixá-la na prateleira.";
   } else {
     els.appInstallInfo.textContent =
-      "Use o menu do Chrome para instalar o AlivePlayer. Depois, no launcher, clique com o botão direito no app e escolha Fixar na prateleira.";
+      "Use o menu do Chrome para instalar o AlivePlayer. Toque em Como instalar para ver os passos.";
   }
 }
 
+function openInstallGuide() {
+  els.installIntro.textContent =
+    location.protocol === "chrome-extension:"
+      ? "Esta tela está aberta como extensão do Chrome, e o ChromeOS não coloca extensões na gaveta de apps. Para ter o AlivePlayer no launcher, instale a versão web como app."
+      : "O ChromeOS só coloca na gaveta de apps os sites instalados como app. Siga os passos abaixo.";
+
+  if (typeof els.installDialog.showModal === "function") {
+    els.installDialog.showModal();
+  } else {
+    els.installDialog.setAttribute("open", "");
+  }
+  window.setTimeout(() => els.installClose.focus(), 30);
+}
+
 async function installApp() {
-  if (!deferredInstallPrompt) return;
+  if (!deferredInstallPrompt) {
+    openInstallGuide();
+    return;
+  }
 
   const installPrompt = deferredInstallPrompt;
   deferredInstallPrompt = null;
@@ -3361,10 +3390,45 @@ async function installApp() {
 
   try {
     await installPrompt.prompt();
-    await installPrompt.userChoice;
+    const choice = await installPrompt.userChoice;
+    if (choice && choice.outcome !== "accepted") openInstallGuide();
   } catch {
-    toast("Não foi possível iniciar a instalação do AlivePlayer.");
+    openInstallGuide();
   }
+}
+
+const SHORTCUT_ACTIONS = {
+  search: () => {
+    els.searchInput.focus();
+    els.searchInput.select();
+  },
+  link: () => openStreamDialog(),
+  settings: () => openSettingsDialog()
+};
+
+// Os atalhos do app instalado chegam como ?action=...; a ação roda uma vez e
+// sai da URL, para que recarregar ou trocar para o app não a repita.
+function runShortcutAction() {
+  let action = null;
+  try {
+    action = new URLSearchParams(location.search).get("action");
+  } catch {
+    return;
+  }
+
+  if (!action || !SHORTCUT_ACTIONS[action]) return;
+
+  try {
+    history.replaceState(null, "", location.pathname);
+  } catch {
+  }
+
+  window.setTimeout(() => {
+    try {
+      SHORTCUT_ACTIONS[action]();
+    } catch {
+    }
+  }, 120);
 }
 
 function openConfirm({ title, text, confirmLabel = "Confirmar", onConfirm }) {
@@ -3475,6 +3539,10 @@ function bindEvents() {
   els.emptyAddStream.addEventListener("click", openStreamDialog);
   els.settingsBtn.addEventListener("click", openSettingsDialog);
   els.appInstallBtn.addEventListener("click", installApp);
+  els.installClose.addEventListener("click", () => els.installDialog.close());
+  els.installDialog.addEventListener("click", (event) => {
+    if (event.target === els.installDialog) els.installDialog.close();
+  });
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
     deferredInstallPrompt = event;
@@ -3900,6 +3968,7 @@ async function init() {
   }
 
   updateControlStates();
+  runShortcutAction();
 }
 
 init().catch(() => {

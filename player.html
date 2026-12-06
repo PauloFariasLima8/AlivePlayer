@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="aliveplayer-version" content="1.5.1">
+  <meta name="aliveplayer-version" content="1.6.0">
   <meta name="theme-color" content="#10151f">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -347,6 +347,20 @@
           Vincular pasta
         </button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="installDialog" aria-labelledby="installTitle">
+    <h2 id="installTitle">Colocar na gaveta do Chromebook</h2>
+    <p id="installIntro"></p>
+    <ol class="install-steps">
+      <li>Abra o AlivePlayer em <code>http://localhost:8000</code> (<code>npm run demo</code>) ou no endereço HTTPS onde ele está publicado. A tela aberta como extensão não pode ser instalada.</li>
+      <li>No menu do Chrome, escolha <strong>Instalar AlivePlayer</strong>; se não aparecer, use <strong>Transmitir, salvar e compartilhar</strong> → <strong>Instalar página como app</strong>.</li>
+      <li>Confirme a instalação.</li>
+      <li>Abra o launcher do Chromebook, clique com o botão direito em AlivePlayer e escolha <strong>Fixar na prateleira</strong>.</li>
+    </ol>
+    <div class="dialog-actions">
+      <button class="btn btn-primary" id="installClose" type="button">Entendi</button>
     </div>
   </dialog>
 

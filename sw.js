@@ -19,7 +19,11 @@ const SHELL_PATHS = new Set([
   "/metadata.js",
   "/lyrics.js",
   "/manifest.webmanifest",
+  "/icons/icon96.png",
   "/icons/icon128.png",
+  "/icons/icon192.png",
+  "/icons/icon512.png",
+  "/icons/icon512-maskable.png",
   "/icons/icon.svg",
   "/vendor/hls.min.js"
 ]);

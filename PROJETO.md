@@ -2,7 +2,7 @@
 
 AlivePlayer é uma extensão de player de áudio, vídeo e streams para Google Chrome. É construída com APIs nativas do navegador e Manifest V3, sem processo de compilação e sem dependências de runtime, para que possa ser instalada diretamente como extensão descompactada.
 
-Versão atual: 1.5.1 (permissões por site, cache PWA restrito ao app shell, importação com memória limitada e lógica pura em `core.js`).
+Versão atual: 1.6.0 (instalação como app no ChromeOS com ícones 192/512 e atalhos, guia de instalação no player e permissões por site).
 
 ## Objetivo
 
@@ -19,11 +19,15 @@ Reunir músicas, vídeos e streams escolhidos pelo usuário em uma biblioteca lo
 - Salvar a última mídia e o ponto de retomada localmente.
 - Exibir letras simples e sincronizadas em LRC, com estilos Limpa, Karaokê e Palco.
 - Integrar controles de reprodução à Media Session, teclado e dispositivos compatíveis.
+- Instalar como app no ChromeOS, com ícones próprios e atalhos para busca, link e configurações.
 - Oferecer tela cheia, picture-in-picture e preferências de velocidade, qualidade HLS e acessibilidade.
 
 ## Arquitetura
 
 - `manifest.json` declara a extensão Manifest V3, permissões e service worker.
+- `manifest.webmanifest` descreve o app instalável: nome, ícones de 16 a 512 (com variante *maskable*), atalhos de busca, link e configurações, e modo independente.
+- `sw.js` mantém o cache do app shell para o app instalado, sem interceptar mídia.
+- `icons/` reúne os ícones da extensão e do app, gerados a partir de `icon.svg`.
 - `background.js` abre ou foca a página do player quando o usuário aciona a extensão.
 - `player.html` e `player.css` definem a interface responsiva.
 - `player.js` coordena a biblioteca, IndexedDB, importação, streaming, reprodução e persistência.
@@ -68,7 +72,7 @@ Para gerar o pacote de distribuição sem `dev/` e `tests/`:
 npm run package
 ```
 
-Para instalar o player como aplicativo no Chrome OS, execute `npm run demo` ou hospede o projeto em HTTPS. Use **Instalar app** nas configurações do player, quando disponível, ou o menu do Chrome. Depois, fixe AlivePlayer manualmente na prateleira pelo launcher: o ChromeOS não permite que o app faça isso por conta própria. O manifesto PWA fornece nome, ícones e modo independente.
+Para instalar o player como aplicativo no Chrome OS, execute `npm run demo` ou hospede o projeto em HTTPS. Use **Instalar app** nas configurações do player ou, quando o prompt automático não aparecer, **Como instalar**, que abre o passo a passo; o menu do Chrome faz o mesmo. Depois, fixe AlivePlayer manualmente na prateleira pelo launcher: o ChromeOS não permite que o app faça isso por conta própria. O manifesto PWA fornece nome, ícones de 192×192 e 512×512 (com variante *maskable*), atalhos para busca, link e configurações, e modo independente.
 
 ## Limitações conhecidas
 

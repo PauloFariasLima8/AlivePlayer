@@ -4,7 +4,14 @@ Player de músicas, vídeos e streams para Chrome (Manifest V3), com biblioteca 
 
 A biblioteca, os arquivos e o progresso ficam no dispositivo. Nenhum dado é enviado para servidores do AlivePlayer. Streams são acessados diretamente na origem escolhida por você.
 
-## Versão 1.5.1
+## Versão 1.6.0
+
+- Ícones de 192×192 e 512×512, com uma variante *maskable*, deixam o player instalável como app no ChromeOS.
+- Atalhos do app instalado: **Buscar**, **Adicionar link** e **Configurações** abrem o player já na ação escolhida.
+- O botão **Como instalar** fica sempre disponível e mostra os passos do menu do Chrome quando o prompt automático não aparece.
+- Guia curto para colocar o AlivePlayer na gaveta de apps do Chromebook.
+
+### Versão 1.5.1
 
 - Permissões de acesso **por site**: o Chrome pede autorização apenas ao host do stream, no lugar do acesso a todos os sites.
 - Cache do service worker restrito ao app shell; segmentos de mídia e requisições `Range` não são cacheados.
@@ -39,9 +46,20 @@ A biblioteca, os arquivos e o progresso ficam no dispositivo. Nenhum dado é env
 3. Clique em **Carregar sem compactação** e selecione a pasta deste projeto.
 4. Clique no ícone do AlivePlayer. A primeira execução abre o player em uma janela independente.
 
-Como extensões Chrome não são adicionadas automaticamente ao menu de aplicativos do Chrome OS, ela não aparece na prateleira apenas por ser instalada. Fixar a extensão na barra do Chrome só a mantém no navegador; para ter o player como app na prateleira, instale a versão PWA (instruções abaixo).
-
 Para manter a extensão à mão no navegador, clique no menu de extensões do Chrome e fixe AlivePlayer na barra.
+
+### Colocar na gaveta de apps do Chromebook
+
+Extensões do Chrome não entram no launcher do ChromeOS — nem instaladas, nem carregadas em modo desenvolvedor. A gaveta lista sites instalados como app, apps Android e apps Linux. Para ter o AlivePlayer lá, instale a versão web como app:
+
+1. Rode `npm run demo` e abra `http://localhost:8000`, ou abra o endereço HTTPS onde o player está publicado. A tela aberta em `chrome-extension://` não pode ser instalada como app.
+2. No menu do Chrome, escolha **Instalar AlivePlayer**; se a opção não aparecer, use **Transmitir, salvar e compartilhar** → **Instalar página como app**.
+3. Confirme a instalação.
+4. Abra o launcher do Chromebook, clique com o botão direito em AlivePlayer e escolha **Fixar na prateleira**.
+
+Os mesmos passos aparecem em **Configurações → Chromebook → Como instalar**, dentro do player. O app instalado tem armazenamento próprio, separado da biblioteca da extensão.
+
+Depois de instalado, o app oferece atalhos no menu de contexto do launcher: **Buscar** abre a biblioteca com a busca em foco, **Adicionar link** abre o formulário de link direto/HLS e **Configurações** abre as preferências.
 
 A versão mínima declarada é Chrome 109. Em versões anteriores ao Chrome 116, a localização da aba já aberta usa um fallback via `storage.session`; a partir da 116, a extensão encontra a página mesmo após reiniciar o navegador.
 
@@ -117,18 +135,21 @@ Na visualização normal, os controles personalizados do AlivePlayer continuam a
 ## Estrutura
 
 ```
-manifest.json       configuração da extensão
-background.js       abre/foca a aba do player
-player.html         estrutura da interface
-player.css          estilos, área de vídeo e responsividade
-core.js             fila e aleatório, ordenação/busca, dedupe e preferências
-metadata.js         parser de tags de mídia (sem dependências)
-lyrics.js           parser de letras simples e LRC sincronizadas
-player.js           IndexedDB, importação, streaming e persistência
-vendor/hls.min.js   motor HLS hls.js 1.7.4
-vendor/hls.LICENSE  licença do hls.js
-dev/                servidor, shim e empacotador para desenvolvimento
-tests/              testes dos parsers e da lógica de fila, dedupe e preferências
+manifest.json         configuração da extensão
+manifest.webmanifest  manifesto do app instalável: ícones, atalhos e modo independente
+sw.js                 cache do app shell para o app instalado
+background.js         abre/foca a aba do player
+player.html           estrutura da interface
+player.css            estilos, área de vídeo e responsividade
+core.js               fila e aleatório, ordenação/busca, dedupe e preferências
+metadata.js           parser de tags de mídia (sem dependências)
+lyrics.js             parser de letras simples e LRC sincronizadas
+player.js             IndexedDB, importação, streaming, persistência e atalhos
+icons/                ícones da extensão e do app (16 a 512, com variante maskable)
+vendor/hls.min.js     motor HLS hls.js 1.7.4
+vendor/hls.LICENSE    licença do hls.js
+dev/                  servidor, shim e empacotador para desenvolvimento
+tests/                testes dos parsers e da lógica de fila, dedupe e preferências
 ```
 
 ## Desenvolvimento
@@ -159,16 +180,11 @@ Gera `AlivePlayer-<versão>.zip` a partir do `manifest.json`, com apenas os arqu
 
 ### Instalar como aplicativo no Chrome OS
 
-Uma extensão não pode criar um ícone na gaveta de aplicativos do Chrome OS. Para ter um ícone real no launcher, hospede o projeto em HTTPS e abra a URL em `/`, ou use o servidor de demonstração em `localhost`.
+Uma extensão não pode criar um ícone na gaveta de aplicativos do Chrome OS. Para ter um ícone real no launcher, hospede o projeto em HTTPS e abra a URL em `/`, ou use o servidor de demonstração em `localhost`, e siga os passos de [Colocar na gaveta de apps do Chromebook](#colocar-na-gaveta-de-apps-do-chromebook).
 
-No Chrome OS:
+O manifesto PWA declara ícones de 192×192 e 512×512, além de uma variante *maskable* para o launcher, e o botão **Instalar app** em **Configurações** só dispara o prompt automático quando o Chrome considera o site instalável; sem o prompt, ele abre o guia com os passos do menu do Chrome.
 
-1. Abra a URL do AlivePlayer.
-2. No menu do Chrome, escolha **Instalar AlivePlayer** ou use **Instalar app** em **Configurações** do player, quando disponível.
-3. Confirme a instalação e abra o AlivePlayer pelo launcher.
-4. Clique com o botão direito em AlivePlayer na prateleira ou no launcher e escolha **Fixar na prateleira**.
-
-O ChromeOS exige essa confirmação manual; um site não pode fixar a si próprio na prateleira. O aplicativo instalado usa o mesmo player em modo PWA independente, enquanto a biblioteca continua guardada localmente no navegador.
+O ChromeOS exige essa confirmação manual; um site não pode fixar a si próprio na prateleira. O aplicativo instalado usa o mesmo player em modo PWA independente, com armazenamento próprio no navegador.
 
 No GitHub Codespaces, use a porta `8000` encaminhada pelo editor ou o endereço `https://<nome-do-codespace>-8000.app.github.dev`.
 

@@ -11,17 +11,70 @@
   "background_color": "#10151f",
   "icons": [
     {
-      "src": "/icons/icon128.png",
-      "sizes": "128x128",
+      "src": "/icons/icon192.png",
+      "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/icons/icon512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/icons/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ],
-  "categories": ["music", "entertainment"]
+  "categories": ["music", "entertainment"],
+  "shortcuts": [
+    {
+      "name": "Buscar na biblioteca",
+      "short_name": "Buscar",
+      "description": "Abrir o player com a busca em foco",
+      "url": "/?action=search",
+      "icons": [
+        {
+          "src": "/icons/icon96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Adicionar link ou stream",
+      "short_name": "Adicionar link",
+      "description": "Abrir direto o formulário de link direto ou HLS",
+      "url": "/?action=link",
+      "icons": [
+        {
+          "src": "/icons/icon96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Configurações",
+      "short_name": "Configurações",
+      "description": "Abrir as preferências do player",
+      "url": "/?action=settings",
+      "icons": [
+        {
+          "src": "/icons/icon96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
 }
